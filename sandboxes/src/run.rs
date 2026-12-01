@@ -31,6 +31,7 @@ use std::process::{Command, Stdio};
 
 use crate::config::{Config, Env, Net, Service};
 use crate::net;
+use crate::notify;
 use crate::plan::{self, Mode, MountType, Plan, Request};
 use crate::process::{self, catch_signals, take_signals};
 use crate::pty::{self, Pty};
@@ -493,19 +494,33 @@ fn start_backend(mut cmd: Command, pty: Option<Pty>, before: impl Fn() -> std::i
 
 pub fn cmd_run(args: &[String]) -> ! {
     let mut args = args.to_vec();
-    let (mut need_cwd, mut cwd_only) = (false, false);
+    let (mut need_cwd, mut cwd_only, mut notify) = (false, false, false);
     loop {
         match args.first().map(String::as_str) {
             Some("--need-cwd") => need_cwd = true,
             Some("--cwd-only") => cwd_only = true,
+            Some("--notify") => notify = true,
             _ => break,
         }
         args.remove(0);
     }
     if args.is_empty() {
-        die!("usage: sandbox run [--need-cwd] [--cwd-only] NAME [--] [CMD...]");
+        die!("usage: sandbox run [--need-cwd] [--cwd-only] [--notify] NAME [--] [CMD...]");
     }
     let name = args.remove(0);
+    // A menu or a key of the window manager starts the run without a
+    // terminal: only the journal has the error. With --notify, an error
+    // that stops the run is also a notification.
+    if notify {
+        let name = name.clone();
+        util::set_on_die(move |m| notify::send_run_failed(&name, m));
+    }
+    let failed = |m: &str| {
+        warn!("{m}");
+        if notify {
+            notify::send_run_failed(&name, m);
+        }
+    };
     if args.first().map(String::as_str) == Some("--") {
         args.remove(0);
     }
@@ -530,6 +545,9 @@ pub fn cmd_run(args: &[String]) -> ! {
         let mut inner = vec![process::self_exe(), "run".into()];
         if need_cwd {
             inner.push("--need-cwd".into());
+        }
+        if notify {
+            inner.push("--notify".into());
         }
         inner.push(name.clone());
         inner.push("--".into());
@@ -658,7 +676,7 @@ pub fn cmd_run(args: &[String]) -> ! {
                 rc
             }
             Err(err) => {
-                warn!("{err}");
+                failed(&err);
                 1
             }
         }
@@ -668,7 +686,7 @@ pub fn cmd_run(args: &[String]) -> ! {
         match start_backend(cmd, term, || Ok(())) {
             Ok(rc) => rc,
             Err(err) => {
-                warn!("{err}");
+                failed(&err);
                 1
             }
         }

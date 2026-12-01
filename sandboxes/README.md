@@ -86,6 +86,8 @@ $ sandbox run --need-cwd work -- make
                             # stops if the sandbox does not have the current directory
 $ sandbox run --cwd-only work -- ghostty
                             # of the paths, ghostty sees only the current directory (as cwdOnly)
+$ sandbox run --notify work -- ghostty
+                            # an error that stops the run is also a notification (the menus)
 ```
 
 ### Commands

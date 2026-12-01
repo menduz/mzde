@@ -9,11 +9,14 @@ use std::path::Path;
 /// The name of the program in messages.
 pub const PROG: &str = "sandbox";
 
-/// Print `sandbox: MESSAGE` and stop with exit code 1.
+/// Print `sandbox: MESSAGE`, give MESSAGE to the function of set_on_die,
+/// and stop with exit code 1.
 #[macro_export]
 macro_rules! die {
     ($($arg:tt)*) => {{
-        eprintln!("{}: {}", $crate::util::PROG, format!($($arg)*));
+        let message = format!($($arg)*);
+        eprintln!("{}: {}", $crate::util::PROG, message);
+        $crate::util::on_die(&message);
         std::process::exit(1)
     }};
 }
@@ -28,6 +31,22 @@ macro_rules! warn {
 
 /// An error with a message for the user.
 pub type Result<T> = std::result::Result<T, String>;
+
+/// The function that die! calls with the message before the exit.
+static ON_DIE: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Set the function that die! calls with the message before the exit (refer
+/// to `sandbox run --notify`). Only the first call sets it.
+pub fn set_on_die(f: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_DIE.set(Box::new(f));
+}
+
+/// Call the function of set_on_die with `message`, if it is set.
+pub fn on_die(message: &str) {
+    if let Some(f) = ON_DIE.get() {
+        f(message);
+    }
+}
 
 /// The value of an environment variable, if it is set and valid UTF-8.
 pub fn env(name: &str) -> Option<String> {

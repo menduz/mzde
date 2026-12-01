@@ -17,7 +17,7 @@ pub const USAGE: &str = "Usage: sandbox COMMAND [ARGUMENTS]
 
   list [--names|--json]   Show the sandboxes.
   show NAME               Show the plan and the backend command of NAME.
-  run [--need-cwd] [--cwd-only] NAME [--] [CMD...]
+  run [--need-cwd] [--cwd-only] [--notify] NAME [--] [CMD...]
                           Run CMD in the sandbox NAME. The default is $SHELL.
                           CMD starts in the current directory if the sandbox
                           has it, else in the home directory. With
@@ -25,7 +25,9 @@ pub const USAGE: &str = "Usage: sandbox COMMAND [ARGUMENTS]
                           not have the current directory. With --cwd-only,
                           of the paths of the sandbox, CMD sees only the
                           current directory, as a command with cwdOnly (a
-                          nested bwrap: the bwrap backend).
+                          nested bwrap: the bwrap backend). With --notify,
+                          an error that stops the run is also a
+                          notification (a run from a menu has no terminal).
   pick [--host] [--gui]   Select a sandbox in the menu and print its name.
                           With --host, the menu also shows \"host\". With --gui,
                           the menu shows only the sandboxes with gui.

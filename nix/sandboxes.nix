@@ -90,10 +90,11 @@ let
     esac
     # rofi runs the Exec line of the desktop file with -run-command. A program
     # that D-Bus starts is outside the sandbox, so D-Bus activation is off.
+    # The run has no terminal: --notify shows its error.
     exec ${lib.getExe config.mzde.rofi.unwrapped} -theme "$theme" -show drun -show-icons -display-drun "$name" \
       -theme-str 'configuration { drun { DBusActivatable: false; } }' \
-      -run-command "${sandbox} run $name -- {cmd}" \
-      -run-shell-command "${sandbox} run $name -- {terminal} -e {cmd}"
+      -run-command "${sandbox} run --notify $name -- {cmd}" \
+      -run-shell-command "${sandbox} run --notify $name -- {terminal} -e {cmd}"
   '';
 
   # Super+Shift+Return: Ghostty on the host, with the label of the host
@@ -108,11 +109,11 @@ let
   # Ghostty runs on the host and only its shell is in the sandbox. That
   # Ghostty runs in the slice of the sandbox, so kwm shows the label of the
   # sandbox on the window. It has the Ghostty configuration and the GTK theme
-  # of the sandbox.
+  # of the sandbox. The run has no terminal: --notify shows its error.
   terminalOf =
     n: e:
     if e.gui then
-      "exec ${sandbox} run ${n} -- ${ghostty}"
+      "exec ${sandbox} run --notify ${n} -- ${ghostty}"
     else
       lib.concatStringsSep " " [
         "exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet --collect"

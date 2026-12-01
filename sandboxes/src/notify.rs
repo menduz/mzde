@@ -10,6 +10,10 @@
 //! sandbox (the stack tag of dunst, and the synchronous hint of other
 //! servers). A notification never makes the service fail: an error is only
 //! a message in the journal.
+//!
+//! `sandbox run --notify` also sends its error as a notification (refer to
+//! run_failed): a menu or a key of the window manager starts the run without
+//! a terminal, and only the journal has its standard error.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -55,13 +59,33 @@ pub fn message(event: &str, name: &str, result: Option<&str>, code: Option<&str>
     }
 }
 
-/// The arguments of notify-send for `m`.
-fn args(name: &str, m: &Message) -> Vec<String> {
+/// The notification of the error `why` of a run in the sandbox `name`.
+pub fn run_failed(name: &str, why: &str) -> Message {
+    Message {
+        urgency: "critical",
+        summary: format!("Sandbox {name}: the run failed"),
+        body: why.to_string(),
+    }
+}
+
+/// Send the notification of the error `why` of a run in the sandbox `name`.
+/// It has a stack tag of its own: the notification "started" of the same
+/// container does not replace it. An error of notify-send is only a message.
+pub fn send_run_failed(name: &str, why: &str) {
+    let m = run_failed(name, why);
+    if let Err(e) = send(&format!("sandbox-run-{name}"), &m) {
+        warn!("the notification \"{}\": {e}", m.summary);
+    }
+}
+
+/// The arguments of notify-send for `m`. A notification replaces the last
+/// notification with the same `tag`.
+fn args(tag: &str, m: &Message) -> Vec<String> {
     vec![
         "--app-name=sandbox".into(),
         format!("--urgency={}", m.urgency),
-        format!("--hint=string:x-dunst-stack-tag:sandbox-{name}"),
-        format!("--hint=string:x-canonical-private-synchronous:sandbox-{name}"),
+        format!("--hint=string:x-dunst-stack-tag:{tag}"),
+        format!("--hint=string:x-canonical-private-synchronous:{tag}"),
         "--".into(),
         m.summary.clone(),
         m.body.clone(),
@@ -76,7 +100,7 @@ pub fn main(args: &[String]) -> ! {
     let env = |k: &str| util::env(k).filter(|v| !v.is_empty());
     let m = message(event, name, env("SERVICE_RESULT").as_deref(), env("EXIT_CODE").as_deref(), env("EXIT_STATUS").as_deref())
         .unwrap_or_else(|| die!("usage: sandbox __notify started|stopped NAME"));
-    if let Err(e) = send(name, &m) {
+    if let Err(e) = send(&format!("sandbox-{name}"), &m) {
         warn!("the notification \"{}\": {e}", m.summary);
     }
     std::process::exit(0)
@@ -85,9 +109,9 @@ pub fn main(args: &[String]) -> ! {
 /// Run notify-send. A notification server that does not answer does not
 /// stop the service (a stop at the end of the session): after 5 s, kill
 /// notify-send.
-fn send(name: &str, m: &Message) -> Result<()> {
+fn send(tag: &str, m: &Message) -> Result<()> {
     let mut child = Command::new(tools::notify_send())
-        .args(args(name, m))
+        .args(args(tag, m))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
@@ -143,10 +167,18 @@ mod tests {
     #[test]
     fn the_arguments_of_notify_send() {
         let m = message("started", "code", None, None, None).unwrap();
-        let a = args("code", &m);
+        let a = args("sandbox-code", &m);
         assert!(a.contains(&"--urgency=normal".to_string()));
         assert!(a.contains(&"--hint=string:x-dunst-stack-tag:sandbox-code".to_string()));
         // The summary and the body come after "--": a name cannot be an option.
         assert_eq!(&a[a.len() - 3..], ["--", "Sandbox code started", ""]);
+    }
+
+    #[test]
+    fn a_failed_run() {
+        let m = run_failed("code", "the container of code has more access than its configuration gives now (/a).");
+        assert_eq!(m.urgency, "critical");
+        assert_eq!(m.summary, "Sandbox code: the run failed");
+        assert_eq!(m.body, "the container of code has more access than its configuration gives now (/a).");
     }
 }
