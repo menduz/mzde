@@ -91,11 +91,11 @@
     "opensnitch": {
       "flake": false,
       "locked": {
-        "lastModified": 1795183554,
-        "narHash": "sha256-9ScHEuZ66WnrWRHxobHh7yY2VP7vOtRz6hnx5QplObg=",
+        "lastModified": 1795550156,
+        "narHash": "sha256-1yg3g9w20iLHtgz9sC/xfI8Gjia+RiCNhx+Jsm6A8G8=",
         "ref": "refs/heads/fork",
-        "rev": "c8d9130b8ea8df1be209fa2507f30b05f7a053ae",
-        "revCount": 2299,
+        "rev": "ca4119e44266a03d8a87163c10c58768e0e6d558",
+        "revCount": 2300,
         "type": "git",
         "url": "https://github.com/menduz/opensnitch.git"
       },
