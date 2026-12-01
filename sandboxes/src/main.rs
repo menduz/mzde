@@ -20,6 +20,7 @@ mod net;
 mod notify;
 mod notify_bridge;
 mod notify_host;
+mod outdated;
 mod plan;
 mod process;
 mod pty;
@@ -87,6 +88,7 @@ fn main() {
         "run" => run::cmd_run(rest),
         "host" => cli::cmd_host(rest),
         "current" => cli::cmd_current(),
+        "outdated" => outdated::main(rest),
         "list" => cli::cmd_list(rest),
         "show" => cli::cmd_show(rest),
         "pick" => cli::cmd_pick(rest),

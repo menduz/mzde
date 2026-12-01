@@ -1209,6 +1209,18 @@ in
     ++ lib.attrValues cfg.backends
     ++ lib.mapAttrsToList (name: _: commandWrapper name) commandUses;
 
+    # Before the first prompt of a shell in a sandbox: a notice if its
+    # configuration or the program sandbox changed after the start of its
+    # container (src/outdated.rs). The sandbox has
+    # the /etc of now, thus the sandbox of this line, but an old container
+    # has the old sandbox in its PATH: hence the store path. "|| true": the
+    # first prompt does not show the exit code 1.
+    environment.interactiveShellInit = ''
+      if [ -n "''${SANDBOX_NAME-}" ] && [ "$SANDBOX_NAME" != host ]; then
+        ${lib.getExe cfg.package} outdated || true
+      fi
+    '';
+
     # A systemd user slice for each sandbox. `sandbox run` starts each run in a
     # scope below sandbox-<name>.slice. The name in the cgroup of a process
     # tells the sandbox of the process, and a window manager reads it. A

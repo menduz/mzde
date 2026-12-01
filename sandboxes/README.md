@@ -82,6 +82,7 @@ $ sandbox pick --gui        # only the sandboxes with gui
 $ sandbox host -- ghostty   # no sandbox, but SANDBOX_NAME=host, the host color
                             # and a scope app-sandbox-host-*.scope below app.slice
 $ sandbox current           # the sandbox of this process, or "host"
+$ sandbox outdated          # in a sandbox: is its container out of date?
 $ sandbox run --need-cwd work -- make
                             # stops if the sandbox does not have the current directory
 $ sandbox run --cwd-only work -- ghostty
@@ -574,6 +575,18 @@ shell prompt. The kwm fork of menduz and `netgraph.sh` do this.
   `/etc/sandboxes/config.json`. A field of the configuration that this
   version does not know is a warning (`does not know the fields ...`), not
   an error; a missing field or a wrong value is an error.
+- Each interactive shell in a sandbox (bash and zsh,
+  `environment.interactiveShellInit`) runs `sandbox outdated` before its
+  first prompt. It tells if the container is out of date, and what
+  changed: the part of the configuration that the sandbox reads (its
+  sandbox, its commands and the fields for all sandboxes), or the program
+  `sandbox` (`init`, `backends`). Other changes of the system are not
+  reported. The container needs no record for this: the bind of
+  `/run/current-system` follows the link, thus the sandbox has the
+  configuration of the start there, and `/etc` is a directory with the
+  link `static` to the system of now (`src/outdated.rs`). Not tested with
+  gVisor: if its file cache keeps the `/etc` of the start, the command
+  finds no difference.
 - A program that a run of gVisor starts in the background is in gVisor,
   not in the scope of the run: it does not keep the container, and it stops
   when the container stops after the last run.

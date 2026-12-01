@@ -43,6 +43,10 @@ pub const USAGE: &str = "Usage: sandbox COMMAND [ARGUMENTS]
                           SANDBOX_NAME gives the sandbox. On a host where a
                           program set SANDBOX_NAME, PID 1 is systemd: then
                           the command prints \"host\".
+  outdated                In a sandbox: tell if its configuration or the
+                          program sandbox changed after the start of its
+                          container, and exit with 1. The shells run it
+                          before the first prompt.
   home NAME               Print the home directory of NAME on the host.
   backends                Show the backends.
 
