@@ -41,11 +41,11 @@
     "kwm": {
       "flake": false,
       "locked": {
-        "lastModified": 1795526957,
-        "narHash": "sha256-8cwMCtq8KkVWS5n/SLBaWF+ewujno/z9bW4XwKRRt14=",
+        "lastModified": 1796123723,
+        "narHash": "sha256-hXBv3bBZMzjOB/q+hsnwVJeUIppHMdeyHxCvkwuWAA8=",
         "ref": "refs/heads/master",
-        "rev": "6de635f3ca00eff5b5c3666c76127b5ee279fd40",
-        "revCount": 737,
+        "rev": "9eb78b09ede5ead492fb2eda34cecfccf3471c1f",
+        "revCount": 742,
         "type": "git",
         "url": "https://github.com/menduz/kwm.git"
       },
@@ -108,11 +108,11 @@
     "river": {
       "flake": false,
       "locked": {
-        "lastModified": 1793457577,
-        "narHash": "sha256-CspUiQT3SWrKXy6y7Bz8J4RiyKobSupPuzWzsFptMnM=",
+        "lastModified": 1796123658,
+        "narHash": "sha256-oVs5r1NN3lU/cjtTgz6B0nGf5iKH9z0+IviSA6tNXlM=",
         "ref": "refs/heads/main",
-        "rev": "2dd23a4166304fbf7098c95462a6a686b514e661",
-        "revCount": 1805,
+        "rev": "91ad5f1bf4e87c55c02138328cee94b5978efc45",
+        "revCount": 1806,
         "type": "git",
         "url": "https://github.com/menduz/river.git"
       },

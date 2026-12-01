@@ -528,6 +528,17 @@ Sentry of runsc, so only the cgroup is correct. Thus a run without a scope
 and `SANDBOX_COLOR` are only for the programs in the sandbox, for example a
 shell prompt. The kwm fork of menduz and `netgraph.sh` do this.
 
+kwm also verifies the cgroup with the Wayland security context of the
+client: the engine `mzde.sandboxes` and the app ID `<name>` (`src/wayland.rs`).
+river gives it to kwm with the protocol
+`river_window_security_context_v1`. A client in the slice of `<name>` must
+have the security context of `<name>`, and a client on the host must have no
+security context. When the two do not agree, kwm shows a red `!!! <name>` in
+place of the name, with a tooltip that tells the two values. Examples: a
+program of a sandbox with the Wayland socket of the host, or a window of a
+run without a scope (its cgroup is on the host, its socket is of the
+sandbox).
+
 ## Tests
 
 - `cargo test` (in this directory) runs the tests of the program; the Nix

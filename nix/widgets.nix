@@ -558,11 +558,14 @@ in
       # All the mounted file systems, but not the boot partition. The text
       # is the smallest free space. The tooltip has a line for each file
       # system. Shown when a file system is 80% used or has less than
-      # 10 GB free. Red below 10 GB free.
+      # 10 GB free. Red below 10 GB free. A ZFS pool has the space of
+      # `zfs list`: statvfs of a dataset does not count its children and
+      # snapshots.
       {
         disk = {
           show = 80;
           alert = 10 * 1000 * 1000 * 1000;
+          zfs = config.boot.zfs.enabled;
         };
       }
     ];
