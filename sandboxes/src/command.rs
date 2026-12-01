@@ -68,38 +68,105 @@ pub fn argv_for(config: &Config, name: &str, here: &str, args: &[String], home: 
     // The program in a nested bwrap.
     let mut bw: Vec<String> = vec![tools::bwrap().into(), "--dev-bind".into(), "/".into(), "/".into()];
     if c.cwd_only {
-        // Hide the paths of the sandbox: an empty tmpfs on a directory, an
-        // empty file on a file. Then mount the current directory again. A
-        // path that has the configuration of a program (the options claude,
-        // codex, git, ...) would hide it: then the command does not start.
-        let e = config.environments.get(here).ok_or_else(|| format!("no sandbox has the name '{here}'"))?;
-        let mut has_cwd = false;
-        for d in path_targets(&e.paths, home) {
-            for m in &e.config_mounts {
-                let cm = format!("{home}/{}", m.path.trim_end_matches('/'));
-                if d == "/" || cm == d || cm.starts_with(&format!("{d}/")) {
-                    return Err(format!("the path {d} of the sandbox {here} has the configuration {cm}, and cwdOnly would hide it."));
-                }
-            }
-            match kind(&d) {
-                Kind::Dir => {
-                    bw.extend(["--tmpfs".into(), d.clone()]);
-                    if d == "/" || pwd == d || pwd.starts_with(&format!("{d}/")) {
-                        has_cwd = true;
-                    }
-                }
-                Kind::File => bw.extend(["--ro-bind".into(), "/dev/null".into(), d.clone()]),
-                Kind::Missing => {}
-            }
-        }
-        if has_cwd {
-            bw.extend(["--bind".into(), pwd.to_string(), pwd.to_string()]);
-        }
+        bw.extend(cwd_only_args(config, here, home, pwd, kind)?);
     }
     bw.extend(c.bwrap_args.iter().cloned());
     bw.extend(["--die-with-parent".into(), "--chdir".into(), pwd.to_string(), "--".into()]);
     bw.extend(argv);
     Ok(bw)
+}
+
+/// True when the path `p` is the directory `d` or is below it.
+fn below(p: &str, d: &str) -> bool {
+    d == "/" || p == d || p.starts_with(&format!("{d}/"))
+}
+
+/// The arguments of a nested bwrap in the sandbox `here` (cwdOnly): of the
+/// paths of the sandbox, the program sees only the current directory `pwd`.
+/// Hide the paths: an empty tmpfs on a directory, an empty file on a file.
+/// Then mount the current directory again, and the files of the home
+/// directory of the sandbox (homePatterns and files) in a hidden directory.
+/// A path that has the configuration of a program (the options claude,
+/// codex, git, ...) would hide it: then the result is an error. The view
+/// has the current directory in SANDBOX_CWD_ONLY.
+pub fn cwd_only_args(config: &Config, here: &str, home: &str, pwd: &str, kind: &dyn Fn(&str) -> Kind) -> Result<Vec<String>, String> {
+    let e = config.environments.get(here).ok_or_else(|| format!("no sandbox has the name '{here}'"))?;
+    let mut bw: Vec<String> = Vec::new();
+    let mut hidden: Vec<String> = Vec::new();
+    let mut has_cwd = false;
+    for d in path_targets(&e.paths, home) {
+        for m in &e.config_mounts {
+            let cm = format!("{home}/{}", m.path.trim_end_matches('/'));
+            if below(&cm, &d) {
+                return Err(format!("the path {d} of the sandbox {here} has the configuration {cm}, and cwdOnly would hide it."));
+            }
+        }
+        match kind(&d) {
+            Kind::Dir => {
+                bw.extend(["--tmpfs".into(), d.clone()]);
+                if below(pwd, &d) {
+                    has_cwd = true;
+                }
+                hidden.push(d);
+            }
+            Kind::File => bw.extend(["--ro-bind".into(), "/dev/null".into(), d.clone()]),
+            Kind::Missing => {}
+        }
+    }
+    if has_cwd {
+        bw.extend(["--bind".into(), pwd.to_string(), pwd.to_string()]);
+    }
+
+    // The files of the home directory, with the mode of the sandbox. A file
+    // in the current directory stays as the current directory shows it.
+    let patterns = e.home_patterns.iter().map(|p| match p.strip_prefix("rw:") {
+        Some(p) => (true, p),
+        None => (false, p.strip_prefix("ro:").unwrap_or(p)),
+    });
+    let files = e.files.keys().map(|p| (false, p.as_str()));
+    for (rw, p) in patterns.chain(files) {
+        let t = format!("{home}/{}", p.trim_end_matches('/'));
+        if !hidden.iter().any(|d| below(&t, d)) || (has_cwd && below(&t, pwd)) || kind(&t) == Kind::Missing {
+            continue;
+        }
+        bw.extend([if rw { "--bind" } else { "--ro-bind" }.into(), t.clone(), t]);
+    }
+    // The programs know the view: a program that stays (an editor) keeps
+    // one instance for each view.
+    bw.extend(["--setenv".into(), "SANDBOX_CWD_ONLY".into(), pwd.to_string()]);
+    Ok(bw)
+}
+
+/// The command `args` in a nested bwrap in the sandbox `here`, with only
+/// the current directory of the paths of the sandbox (`sandbox run
+/// --cwd-only`).
+pub fn cwd_only_argv(config: &Config, here: &str, args: &[String], home: &str, pwd: &str, kind: &dyn Fn(&str) -> Kind) -> Result<Vec<String>, String> {
+    if here == "host" {
+        return Err("--cwd-only works only in a sandbox (sandbox run --cwd-only NAME).".into());
+    }
+    let mut bw: Vec<String> = vec![tools::bwrap().into(), "--dev-bind".into(), "/".into(), "/".into()];
+    bw.extend(cwd_only_args(config, here, home, pwd, kind)?);
+    bw.extend(["--die-with-parent".into(), "--chdir".into(), pwd.to_string(), "--".into()]);
+    bw.extend(args.iter().cloned());
+    Ok(bw)
+}
+
+/// `sandbox __cwd-only [--] CMD...`: the helper of `sandbox run --cwd-only`
+/// in the sandbox.
+pub fn cwd_only(args: &[String]) -> ! {
+    let args = match args.first().map(String::as_str) {
+        Some("--") => &args[1..],
+        _ => args,
+    };
+    if args.is_empty() {
+        eprintln!("usage: sandbox __cwd-only [--] CMD...");
+        std::process::exit(2);
+    }
+    let config = Config::load().unwrap_or_else(|e| fail("sandbox", &e));
+    match cwd_only_argv(&config, &current(), args, &util::home(), &util::logical_pwd(), &kind_of) {
+        Ok(argv) => fail("sandbox", &process::exec(&argv)),
+        Err(msg) => fail("sandbox", &msg),
+    }
 }
 
 /// `sandbox __command NAME [ARGS...]`.
@@ -201,6 +268,7 @@ mod tests {
                 "--tmpfs", "/h/code",
                 "--ro-bind", "/dev/null", "/h/notes",
                 "--bind", "/h/work/a", "/h/work/a",
+                "--setenv", "SANDBOX_CWD_ONLY", "/h/work/a",
                 "--die-with-parent", "--chdir", "/h/work/a", "--",
                 "/p/whereami", "x",
             ]
@@ -232,6 +300,60 @@ mod tests {
             json!({"program": "/p/whereami", "cwdOnly": true, "bwrapArgs": []}),
         );
         assert!(argv(&c, "s", "/h").unwrap_err().contains("cwdOnly would hide it"));
+    }
+
+    #[test]
+    fn cwd_only_keeps_the_files_of_the_home_directory_in_the_hidden_paths() {
+        let kinds = |p: &str| match p {
+            "/h/code" | "/h/code/a" => Kind::Dir,
+            "/h/code/cfg/x" | "/h/code/cfg/y" | "/h/code/a/z" | "/h/code/f" | "/h/.zshrc" => Kind::File,
+            _ => Kind::Missing,
+        };
+        let c = conf(
+            json!({
+                "paths": ["~/code"],
+                "homePatterns": ["code/cfg/x", "rw:code/cfg/y/", "ro:code/missing", "code/a/z", ".zshrc"],
+                "files": {"code/f": "/nix/store/f"},
+            }),
+            json!({"program": "/p/whereami", "cwdOnly": true, "bwrapArgs": []}),
+        );
+        assert_eq!(
+            cwd_only_args(&c, "s", "/h", "/h/code/a", &kinds).unwrap(),
+            [
+                "--tmpfs", "/h/code",
+                "--bind", "/h/code/a", "/h/code/a",
+                "--ro-bind", "/h/code/cfg/x", "/h/code/cfg/x",
+                "--bind", "/h/code/cfg/y", "/h/code/cfg/y",
+                "--ro-bind", "/h/code/f", "/h/code/f",
+                "--setenv", "SANDBOX_CWD_ONLY", "/h/code/a",
+            ]
+        );
+        // Outside of the paths, a file in the current directory also comes back.
+        let a = cwd_only_args(&c, "s", "/h", "/h", &kinds).unwrap();
+        assert!(a.windows(3).any(|w| w == ["--ro-bind", "/h/code/a/z", "/h/code/a/z"]));
+    }
+
+    #[test]
+    fn cwd_only_argv_starts_the_command_in_a_nested_bwrap() {
+        let c = conf(json!({"paths": ["~/work"]}), plain());
+        assert_eq!(
+            cwd_only_argv(&c, "s", &["ghostty".into(), "-e".into()], "/h", "/h/work/a", &kinds).unwrap(),
+            [
+                tools::bwrap(), "--dev-bind", "/", "/",
+                "--tmpfs", "/h/work",
+                "--bind", "/h/work/a", "/h/work/a",
+                "--setenv", "SANDBOX_CWD_ONLY", "/h/work/a",
+                "--die-with-parent", "--chdir", "/h/work/a", "--",
+                "ghostty", "-e",
+            ]
+        );
+        assert_eq!(
+            cwd_only_argv(&c, "host", &["sh".into()], "/h", "/h/work", &kinds).unwrap_err(),
+            "--cwd-only works only in a sandbox (sandbox run --cwd-only NAME)."
+        );
+        assert_eq!(cwd_only_argv(&c, "nope", &["sh".into()], "/h", "/h", &kinds).unwrap_err(), "no sandbox has the name 'nope'");
+        let c = conf(json!({"paths": ["~"], "configMounts": [{"mode": "rw", "path": ".claude/", "remap": ""}]}), plain());
+        assert!(cwd_only_argv(&c, "s", &["sh".into()], "/h", "/h", &kinds).unwrap_err().contains("cwdOnly would hide it"));
     }
 
     #[test]

@@ -77,7 +77,7 @@ fn main() {
     // label of the host, are only for the host (refer to refuse_in_sandbox).
     // The commands with "__" are helpers of `run` on the host, except
     // __command and __yolo: they start the programs of `commands` in a
-    // sandbox.
+    // sandbox, and __cwd-only: the helper of `run --cwd-only` in a sandbox.
     match cmd {
         "run" | "host" | "stop" => cli::refuse_in_sandbox(&format!("sandbox {cmd}"), true),
         "__container" | "__container_ns" | "__netns" => cli::refuse_in_sandbox(&format!("sandbox {cmd}"), false),
@@ -101,6 +101,7 @@ fn main() {
         "__netns" => net::cmd_netns(rest.first().map(String::as_str).unwrap_or_else(|| die!("usage: sandbox __netns DIR"))),
         "__command" => command::main(rest),
         "__yolo" => command::yolo(rest),
+        "__cwd-only" => command::cwd_only(rest),
         "__notify" => notify::main(rest),
         "__notify_host" => notify_host::main(rest),
         "__notify_bridge" => notify_bridge::main(rest),

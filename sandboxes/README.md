@@ -84,6 +84,8 @@ $ sandbox host -- ghostty   # no sandbox, but SANDBOX_NAME=host, the host color
 $ sandbox current           # the sandbox of this process, or "host"
 $ sandbox run --need-cwd work -- make
                             # stops if the sandbox does not have the current directory
+$ sandbox run --cwd-only work -- ghostty
+                            # of the paths, ghostty sees only the current directory (as cwdOnly)
 ```
 
 ### Commands
@@ -118,9 +120,11 @@ programs.sandboxes.environments.work.commands = {
   `paths` of the sandbox: in `~/code/app`, `~/code` has only `app`, and a
   file of `paths` is empty. The other mounts of the sandbox stay. If a path
   has the configuration of a program (`~` with `claude = "write"`), the
-  command does not start. The program runs in a nested bwrap, so
-  the sandbox needs user namespaces (the bwrap backend). `bwrapArgs` gives
-  more arguments to that bwrap.
+  command does not start. The files of `homePatterns` and `files` in a
+  hidden path stay. The program gets the current directory in
+  `SANDBOX_CWD_ONLY`. The program runs in a nested bwrap, so the sandbox
+  needs user namespaces (the bwrap backend). `bwrapArgs` gives more arguments to that bwrap. `sandbox run
+  --cwd-only` does the same for any program.
 
 The command asks `sandbox current`: that is `SANDBOX_NAME`, but a program on
 the host can set `SANDBOX_NAME`. On the host PID 1 is systemd, and then

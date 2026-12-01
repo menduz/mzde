@@ -197,7 +197,9 @@ let
           Of the `paths` of the sandbox, the program sees only the current
           directory. The other directories of `paths` are empty, and the
           files of `paths` are empty files. The other mounts of the sandbox
-          stay. If a path has the configuration of a program (a path ~ with
+          stay, and the files of `homePatterns` and `files` in a hidden
+          path. The program gets the current directory in SANDBOX_CWD_ONLY.
+          If a path has the configuration of a program (a path ~ with
           claude = "write"), the command does not start: cwdOnly would hide
           it. The program runs in a nested bwrap, thus the sandbox needs user
           namespaces (the bwrap backend).

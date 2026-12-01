@@ -436,6 +436,12 @@ in
         client.succeed("su - alice -c 'cd ~/work && SANDBOX_NO_SCOPE=1 sandbox run --need-cwd agents -- true'")
         out = client.fail("su - alice -c 'cd ~ && SANDBOX_NO_SCOPE=1 sandbox run --need-cwd agents -- true 2>&1'")
         assert "does not have the current directory" in out, out
+        # sandbox run --cwd-only: of the paths ~/work and ~/notes, the
+        # command sees only the current directory, as cwdOnly.
+        out = client.succeed("su - alice -c 'cd ~/work/a && SANDBOX_NO_SCOPE=1 sandbox run --need-cwd --cwd-only agents -- sh -c \"ls ~/work; cat ~/notes; pwd; echo \\$SANDBOX_CWD_ONLY\"'")
+        assert out.split() == ["a", "/home/alice/work/a", "/home/alice/work/a"], out
+        out = client.fail("su - alice -c 'cd ~ && SANDBOX_NO_SCOPE=1 sandbox run --cwd-only homeagent -- true 2>&1'")
+        assert "cwdOnly would hide it" in out, out
         # A path with a "/" at the end has the current directory too.
         out = client.succeed("su - alice -c 'cd ~/work && SANDBOX_NO_SCOPE=1 sandbox run --need-cwd slashed -- pwd'")
         assert out.strip() == "/home/alice/work", out
@@ -582,6 +588,10 @@ in
         # The program starts in the current directory if the sandbox has it.
         out = client.succeed("su - alice -c 'cd ~/work/a && XDG_RUNTIME_DIR=/run/user/1000 sandbox run --need-cwd agents -- pwd'")
         assert out.strip() == "/home/alice/work/a", out
+        # --cwd-only in the container: the helper of the sandbox makes the
+        # nested bwrap.
+        out = client.succeed("su - alice -c 'cd ~/work/a && XDG_RUNTIME_DIR=/run/user/1000 sandbox run --need-cwd --cwd-only agents -- sh -c \"ls ~/work; pwd\"'")
+        assert out.split() == ["a", "/home/alice/work/a"], out
         # A program of a run can stay after the command of the run. The scope
         # of the run, and thus the container, stay with it.
         sc("net", "sleep 302 >/dev/null 2>&1 & echo started")

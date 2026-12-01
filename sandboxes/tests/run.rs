@@ -164,6 +164,34 @@ fn a_cwd_only_command_sees_only_the_current_directory() {
     assert!(std::path::Path::new(&d.path("home/work/a/written")).exists());
 }
 
+/// The helper of `sandbox run --cwd-only` in the sandbox s: the command
+/// sees only the current directory of the paths, and the files of
+/// homePatterns in them.
+#[test]
+fn cwd_only_sees_only_the_current_directory() {
+    if pid1_is_systemd() || !bwrap_works() {
+        return;
+    }
+    let d = Dir::new("cwd-only-run");
+    fs::create_dir_all(d.path("home/work/a")).unwrap();
+    fs::create_dir_all(d.path("home/work/cfg")).unwrap();
+    fs::write(d.path("home/work/b"), "").unwrap();
+    fs::write(d.path("home/work/cfg/x"), "kept").unwrap();
+    d.config(json!({"s": {"paths": [d.path("home/work")], "homePatterns": ["work/cfg/x"]}}), json!({}));
+    let o = d
+        .cmd(&["__cwd-only", "--", "sh", "-c", "ls ~/work; cat ~/work/cfg/x; echo; touch written; pwd; touch ~/work/cfg/x 2>/dev/null || echo read-only; echo $SANDBOX_CWD_ONLY"])
+        .env("SANDBOX_NAME", "s")
+        .current_dir(d.path("home/work/a"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(stdout(&o), format!("a\ncfg\nkept\n{0}\nread-only\n{0}\n", d.path("home/work/a")));
+    assert!(std::path::Path::new(&d.path("home/work/a/written")).exists());
+    // On the host, the helper stops.
+    let o = d.cmd(&["__cwd-only", "true"]).env("SANDBOX_NAME", "host").output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+}
+
 #[test]
 fn host_has_the_label_of_the_host() {
     // In a sandbox, `host` stops with an error (tests/cli.rs).

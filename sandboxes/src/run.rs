@@ -493,12 +493,17 @@ fn start_backend(mut cmd: Command, pty: Option<Pty>, before: impl Fn() -> std::i
 
 pub fn cmd_run(args: &[String]) -> ! {
     let mut args = args.to_vec();
-    let need_cwd = args.first().map(String::as_str) == Some("--need-cwd");
-    if need_cwd {
+    let (mut need_cwd, mut cwd_only) = (false, false);
+    loop {
+        match args.first().map(String::as_str) {
+            Some("--need-cwd") => need_cwd = true,
+            Some("--cwd-only") => cwd_only = true,
+            _ => break,
+        }
         args.remove(0);
     }
     if args.is_empty() {
-        die!("usage: sandbox run [--need-cwd] NAME [--] [CMD...]");
+        die!("usage: sandbox run [--need-cwd] [--cwd-only] NAME [--] [CMD...]");
     }
     let name = args.remove(0);
     if args.first().map(String::as_str) == Some("--") {
@@ -506,6 +511,12 @@ pub fn cmd_run(args: &[String]) -> ! {
     }
     if args.is_empty() {
         args.push(util::env("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+    }
+    let description = format!("sandbox {name}: {}", args.join(" "));
+    // In the sandbox, `sandbox __cwd-only` starts the command in a nested
+    // bwrap (refer to command.rs): it reads the paths of the sandbox there.
+    if cwd_only {
+        args.splice(0..0, [process::self_exe(), "__cwd-only".into(), "--".into()]);
     }
     let config = Config::load().unwrap_or_else(|e| die!("{e}"));
     config.env(&name).unwrap_or_else(|e| die!("{e}"));
@@ -527,7 +538,7 @@ pub fn cmd_run(args: &[String]) -> ! {
             &config,
             &format!("sandbox-{name}.slice"),
             &format!("sandbox-{name}-{}-{}", std::process::id(), process::random15()),
-            &format!("sandbox {name}: {}", args.join(" ")),
+            &description,
             &[format!("Requires=sandbox@{name}.service"), format!("After=sandbox@{name}.service")],
             &inner,
         );

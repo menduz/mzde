@@ -144,7 +144,7 @@ fn usage_and_errors() {
     // In a sandbox, `run` stops before it reads its arguments.
     if !in_a_sandbox() {
         let o = d.run(&["run"]);
-        assert_eq!(stderr(&o), "sandbox: usage: sandbox run [--need-cwd] NAME [--] [CMD...]\n");
+        assert_eq!(stderr(&o), "sandbox: usage: sandbox run [--need-cwd] [--cwd-only] NAME [--] [CMD...]\n");
         let o = d.run(&["run", "nope", "--", "true"]);
         assert_eq!(stderr(&o), "sandbox: no sandbox has the name 'nope'. Run 'sandbox list'.\n");
     }
