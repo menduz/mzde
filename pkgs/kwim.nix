@@ -10,7 +10,8 @@
   lib,
   callPackage,
   stdenv,
-  zig_0_16,
+  # Zig 0.17.1: default.nix gives the Zig of kwm.
+  kwimZig,
   pkg-config,
   wayland,
   wayland-protocols,
@@ -19,7 +20,7 @@
   src,
 }:
 let
-  zigSystemDeps = callPackage ./zig-system-deps.nix { };
+  zigSystemDeps = callPackage ./zig-system-deps.nix { zig = kwimZig; };
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "kwim";
@@ -28,7 +29,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   deps = zigSystemDeps {
     inherit (finalAttrs) pname version src;
-    hash = "sha256-rOZZu/Y/rZ7who3hl1qIBHXZtRP7s4FXo0+LNnM6dYo=";
+    hash = "sha256-nQuhJYmvA/gKAS2JaogVo0/8miD/6t2EUj26xVsST3E=";
   };
 
   strictDeps = true;
@@ -36,7 +37,7 @@ stdenv.mkDerivation (finalAttrs: {
   nativeBuildInputs = [
     pkg-config
     wayland-scanner
-    zig_0_16
+    kwimZig
   ];
 
   buildInputs = [
@@ -51,6 +52,9 @@ stdenv.mkDerivation (finalAttrs: {
     "--system"
     "${finalAttrs.deps}"
     "-Dversion-string=${finalAttrs.version}"
+    # The official Zig does not find the dynamic linker of Nix in the sandbox.
+    # Give it.
+    "-Ddynamic-linker=${stdenv.cc.bintools.dynamicLinker}"
   ];
 
   meta = {
