@@ -155,11 +155,11 @@
     "win-classic-theme": {
       "flake": false,
       "locked": {
-        "lastModified": 1795526773,
-        "narHash": "sha256-ay0K+RwPdOVBNF9tlmY6zRgBNMJTi2fuqrszKBgcjHo=",
+        "lastModified": 1796215928,
+        "narHash": "sha256-IceL83IZgGXpO5lPVUa56UWfKsbHLUTVe/PZoJCWxGY=",
         "ref": "refs/heads/main",
-        "rev": "363f18de5742a66d8f678622af2904dcca801efd",
-        "revCount": 78,
+        "rev": "ab463aa5f5a6f0b456a6f22fa255439309e01c32",
+        "revCount": 82,
         "type": "git",
         "url": "https://github.com/menduz/win-classic-theme.git"
       },
