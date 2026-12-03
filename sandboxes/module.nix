@@ -475,9 +475,11 @@ let
         '';
         notifications = bool true ''
           Show the notifications of the programs of the sandbox with the
-          notification server of the host (dunst), with the name of the
-          sandbox before the summary and the border in the color of the
-          sandbox. Needs `dbus = "private"`. The private bus starts
+          notification server of the host (kwm), with "NAME: " before the
+          app name; kwm shows the name of the sandbox in a tag, from the
+          cgroup of the container. The programs keep their colors (the
+          hints fgcolor, bgcolor, frcolor and hlcolor, checked). Needs
+          `dbus = "private"`. The private bus starts
           `sandbox __notify_bridge` for org.freedesktop.Notifications, never
           the notification server of the host in the sandbox; on the host,
           the container checks each notification (no paths as icons, only

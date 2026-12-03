@@ -135,6 +135,7 @@
             import ./sandboxes/test.nix {
               module = self.nixosModules.sandboxes;
               opensnitchOverlay = self.overlays.opensnitch;
+              inherit (p) river kwm;
             }
           );
         };

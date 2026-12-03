@@ -2,7 +2,7 @@
 //! The private bus of the sandbox starts it (D-Bus activation) for the name
 //! org.freedesktop.Notifications: sandbox-init gives the bus a service file
 //! for that name before the service files of the system, so the bus never
-//! starts the notification server of the host (dunst) in the sandbox.
+//! starts the notification server of the host (kwm) in the sandbox.
 //!
 //! The bridge sends each Notify and CloseNotification on SOCKET to
 //! `sandbox __notify_host` on the host (notify_host.rs), and sends
@@ -107,6 +107,16 @@ fn image(v: &Value) -> Option<Image> {
     })
 }
 
+/// A string, or the first string of an array of strings (hlcolor can be a
+/// gradient).
+fn first_string(v: &Value) -> Option<String> {
+    match v {
+        Value::Str(s) => Some(s.clone()),
+        Value::Array(_, items) => items.first().and_then(|i| i.as_str()).map(String::from),
+        _ => None,
+    }
+}
+
 /// The notification of the arguments of Notify (susssasa{sv}i).
 pub fn notify_of(body: &[Value]) -> Option<Notify> {
     // The actions are not forwarded (notify_host.rs).
@@ -125,6 +135,11 @@ pub fn notify_of(body: &[Value]) -> Option<Notify> {
             // The names of the versions of the specification, newest first.
             "image-data" => h.image = image(v),
             "image_data" | "icon_data" if h.image.is_none() => h.image = image(v),
+            // The colors: notify_host.rs checks them.
+            "fgcolor" => h.fgcolor = v.as_str().map(String::from),
+            "bgcolor" => h.bgcolor = v.as_str().map(String::from),
+            "frcolor" => h.frcolor = v.as_str().map(String::from),
+            "hlcolor" => h.hlcolor = first_string(v),
             _ => {}
         }
     }

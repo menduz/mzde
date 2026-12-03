@@ -1,24 +1,25 @@
 //! The notifications of the programs of a sandbox, on the host side. The
-//! container (`sandbox __container`) starts `sandbox __notify_host NAME
-//! COLOR` with a listening socket on fd 0, and the plan mounts that socket
+//! container (`sandbox __container`) starts `sandbox __notify_host NAME`
+//! with a listening socket on fd 0, and the plan mounts that socket
 //! in the sandbox. In the sandbox, `sandbox __notify_bridge` has the name
 //! org.freedesktop.Notifications on the private bus (notify_bridge.rs), and
 //! sends each call as one line of JSON on the socket.
 //!
 //! This side does not trust the sandbox: the sandbox can write anything on
 //! the socket. It sends each notification to the notification server of the
-//! host (dunst) with these changes:
+//! host (kwm) with these changes:
 //!
-//! - The summary starts with the name of the sandbox, and the app name is
-//!   "NAME: app": a sandbox cannot show a notification of the host. The
-//!   background has the color of the sandbox (the hint bgcolor of dunst),
-//!   with black or white text (fgcolor), and the border (frcolor) is that
-//!   color 60% nearer to the text color, so it is not lost in the
-//!   background. A critical notification keeps the background of the host:
-//!   only its border has the color of the sandbox.
+//! - The app name is "NAME: app", so the history of the host tells the
+//!   sandbox. The notification server of the host (kwm) shows the name of
+//!   the sandbox in a tag: it takes the sandbox from the cgroup of this
+//!   process (sandbox-NAME.slice), never from the text, so the summary
+//!   stays as the program gives it.
+//! - The colors of the program (the hints fgcolor, bgcolor, frcolor and
+//!   hlcolor) go to the host when they are colors (#rgb, #rgba, #rrggbb or
+//!   #rrggbbaa); the tag shows the sandbox, so the colors are free.
 //! - Only some hints go to the host: urgency, category, transient,
-//!   resident, value and image-data (checked). No other hint, so a sandbox
-//!   cannot use the stack tag of a notification of the host. An icon is
+//!   resident, value, image-data and the colors (checked). No other hint, so
+//!   a sandbox cannot use the stack tag of a notification of the host. An icon is
 //!   only a name of the icon theme, never a path.
 //! - No actions: a click on a notification of a sandbox runs nothing in
 //!   the sandbox, it only closes the notification. The sandbox gets no
@@ -103,6 +104,10 @@ pub struct Hints {
     pub resident: Option<bool>,
     pub value: Option<i32>,
     pub image: Option<Image>,
+    pub fgcolor: Option<String>,
+    pub bgcolor: Option<String>,
+    pub frcolor: Option<String>,
+    pub hlcolor: Option<String>,
 }
 
 /// The hint image-data: raw pixels, with the data in hexadecimal.
@@ -205,39 +210,19 @@ fn image(i: &Image) -> Option<Value> {
     ]))
 }
 
-/// Black or white, the text color with the most contrast on `color`
-/// ("#rrggbb"), as in the labels of kwm (the luma of ITU-R BT.601).
-fn text_color(color: &str) -> &'static str {
-    let (r, g, b) = rgb(color);
-    if 299 * r + 587 * g + 114 * b > 140 * 1000 { "#000000" } else { "#ffffff" }
-}
-
-/// The red, green and blue of `color` ("#rrggbb"). A color that is not
-/// valid is black.
-fn rgb(color: &str) -> (u32, u32, u32) {
-    let rgb = color.strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0);
-    ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff)
-}
-
-/// The border of a notification on the background `color`: `color` 60%
-/// nearer to its text color, thus brighter on a dark color and darker on a
-/// light color.
-fn frame_color(color: &str) -> String {
-    let (r, g, b) = rgb(color);
-    let (tr, tg, tb) = rgb(text_color(color));
-    let mix = |c: u32, t: u32| (c * 40 + t * 60 + 50) / 100;
-    format!("#{:02x}{:02x}{:02x}", mix(r, tr), mix(g, tg), mix(b, tb))
+/// A color of a hint: "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa".
+fn color(s: &str) -> bool {
+    s.strip_prefix('#').is_some_and(|h| matches!(h.len(), 3 | 4 | 6 | 8) && h.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// The arguments of Notify on the host for the notification `n` of the
-/// sandbox `name` with the color `color` ("#rrggbb"). `replaces` is the ID
-/// that the notification replaces, only if it is a notification of the
-/// sandbox (else 0). The notification has no actions.
-pub fn host_args(name: &str, color: &str, n: &Notify, replaces: u32) -> Vec<Value> {
+/// sandbox `name`. `replaces` is the ID that the notification replaces,
+/// only if it is a notification of the sandbox (else 0). The notification
+/// has no actions.
+pub fn host_args(name: &str, n: &Notify, replaces: u32) -> Vec<Value> {
     let app = line(&n.app, 64);
     let app = if app.is_empty() { name.to_string() } else { format!("{name}: {app}") };
     let summary = line(&n.summary, 256);
-    let summary = if summary.is_empty() { name.to_string() } else { format!("{name}: {summary}") };
     let icon = if icon_name(&n.icon) { n.icon.clone() } else { String::new() };
 
     let h = &n.hints;
@@ -264,12 +249,10 @@ pub fn host_args(name: &str, color: &str, n: &Notify, replaces: u32) -> Vec<Valu
     if let Some(img) = h.image.as_ref().and_then(image) {
         hint("image-data", img);
     }
-    if h.urgency == Some(2) {
-        hint("frcolor", Value::str(color));
-    } else {
-        hint("frcolor", Value::Str(frame_color(color)));
-        hint("bgcolor", Value::str(color));
-        hint("fgcolor", Value::str(text_color(color)));
+    for (key, value) in [("fgcolor", &h.fgcolor), ("bgcolor", &h.bgcolor), ("frcolor", &h.frcolor), ("hlcolor", &h.hlcolor)] {
+        if let Some(v) = value.as_deref().filter(|v| color(v)) {
+            hint(key, Value::str(v));
+        }
     }
 
     let timeout = if n.timeout < 0 { -1 } else { n.timeout.min(3_600_000) };
@@ -318,7 +301,6 @@ struct Client {
 
 struct Host<'a> {
     name: &'a str,
-    color: &'a str,
     bus: Conn,
     clients: Vec<Client>,
     next_client: u64,
@@ -385,7 +367,7 @@ impl Host<'_> {
                     Some(server) => (server, n.replaces),
                     None => (NOTIFICATIONS.to_string(), 0),
                 };
-                let m = Message::call(&dest, PATH, NOTIFICATIONS, "Notify", host_args(self.name, self.color, &n, replaces));
+                let m = Message::call(&dest, PATH, NOTIFICATIONS, "Notify", host_args(self.name, &n, replaces));
                 let serial = self.bus.send(&m)?;
                 self.calls.insert(serial, (client, req.seq, Pending::Notify));
             }
@@ -482,7 +464,7 @@ const RULES: [&str; 2] = [
 
 /// Forward the notifications of the bridges that connect to `listener` to
 /// the bus `bus_address`. Returns only with an error of the bus.
-pub fn serve(listener: UnixListener, name: &str, color: &str, bus_address: &str) -> Result<()> {
+pub fn serve(listener: UnixListener, name: &str, bus_address: &str) -> Result<()> {
     listener.local_addr().map_err(|e| format!("not a listening socket: {e}"))?;
     let mut bus = Conn::connect(bus_address)?;
     for rule in RULES {
@@ -490,7 +472,6 @@ pub fn serve(listener: UnixListener, name: &str, color: &str, bus_address: &str)
     }
     let mut h = Host {
         name,
-        color,
         bus,
         clients: Vec::new(),
         next_client: 0,
@@ -545,17 +526,17 @@ pub fn serve(listener: UnixListener, name: &str, color: &str, bus_address: &str)
     }
 }
 
-/// `sandbox __notify_host NAME COLOR`, with the listening socket on fd 0.
+/// `sandbox __notify_host NAME`, with the listening socket on fd 0.
 pub fn main(args: &[String]) -> ! {
-    let [name, color] = args else {
-        die!("usage: sandbox __notify_host NAME COLOR (a listening socket on fd 0)");
+    let [name] = args else {
+        die!("usage: sandbox __notify_host NAME (a listening socket on fd 0)");
     };
     // SAFETY: the container gives the listening socket on fd 0 (run.rs),
     // and nothing else in this process owns fd 0.
     let listener = unsafe { UnixListener::from_raw_fd(0) };
     let runtime = util::env("XDG_RUNTIME_DIR").unwrap_or_default();
     let addr = util::env("DBUS_SESSION_BUS_ADDRESS").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("unix:path={runtime}/bus"));
-    let err = serve(listener, name, color, &addr).err().unwrap_or_default();
+    let err = serve(listener, name, &addr).err().unwrap_or_default();
     warn!("the notifications of {name} stop: {err}");
     std::process::exit(1)
 }
@@ -577,27 +558,41 @@ mod tests {
     }
 
     #[test]
-    fn the_name_of_the_sandbox_in_the_notification() {
+    fn the_name_of_the_sandbox_in_the_app_name() {
         let n = Notify { app: "Firefox".into(), summary: "Hello\nthere\u{7}".into(), body: "a\nb\u{1b}[31m".into(), ..Default::default() };
-        let a = host_args("work", "#008080", &n, 0);
+        let a = host_args("work", &n, 0);
         assert_eq!(a[0], Value::str("work: Firefox"));
-        assert_eq!(a[3], Value::str("work: Hello there"));
+        // The tag of kwm shows the sandbox: the summary stays.
+        assert_eq!(a[3], Value::str("Hello there"));
         assert_eq!(a[4], Value::str("a\nb[31m"));
         assert_eq!(a[7], Value::I32(-1));
-        assert_eq!(hint(&a, "frcolor"), Some(&Value::str("#99cccc")));
-        assert_eq!(hint(&a, "bgcolor"), Some(&Value::str("#008080")));
-        assert_eq!(hint(&a, "fgcolor"), Some(&Value::str("#ffffff")));
-        assert_eq!(text_color("#f0c000"), "#000000");
-        // On a light color, the border is darker.
-        assert_eq!(frame_color("#f0c000"), "#604d00");
-        // A critical notification keeps the background of the host.
-        let n = Notify { hints: Hints { urgency: Some(2), ..Default::default() }, ..Default::default() };
-        let a = host_args("work", "#008080", &n, 0);
-        assert_eq!(hint(&a, "frcolor"), Some(&Value::str("#008080")));
-        assert_eq!((hint(&a, "bgcolor"), hint(&a, "fgcolor")), (None, None));
-        // No app name and no summary: the name of the sandbox.
-        let a = host_args("work", "#008080", &Notify::default(), 0);
-        assert_eq!((&a[0], &a[3]), (&Value::str("work"), &Value::str("work")));
+        // No colors of the sandbox.
+        for key in ["fgcolor", "bgcolor", "frcolor", "hlcolor"] {
+            assert_eq!(hint(&a, key), None, "{key}");
+        }
+        // No app name: the name of the sandbox.
+        let a = host_args("work", &Notify::default(), 0);
+        assert_eq!((&a[0], &a[3]), (&Value::str("work"), &Value::str("")));
+    }
+
+    #[test]
+    fn the_colors_of_the_program() {
+        let hints = Hints {
+            fgcolor: Some("#fff".into()),
+            bgcolor: Some("#2040ff".into()),
+            frcolor: Some("#00ff0080".into()),
+            hlcolor: Some("red".into()),
+            ..Default::default()
+        };
+        let a = host_args("w", &Notify { hints, ..Default::default() }, 0);
+        assert_eq!(hint(&a, "fgcolor"), Some(&Value::str("#fff")));
+        assert_eq!(hint(&a, "bgcolor"), Some(&Value::str("#2040ff")));
+        assert_eq!(hint(&a, "frcolor"), Some(&Value::str("#00ff0080")));
+        // Not a color: it does not go to the host.
+        assert_eq!(hint(&a, "hlcolor"), None);
+        for (value, ok) in [("#123", true), ("#1234", true), ("#123456", true), ("#12345678", true), ("#12345", false), ("#12345g", false), ("123456", false), ("#", false)] {
+            assert_eq!(color(value), ok, "{value}");
+        }
     }
 
     #[test]
@@ -608,7 +603,7 @@ mod tests {
             timeout: i32::MAX,
             ..Default::default()
         };
-        let a = host_args("w", "#000000", &n, 3);
+        let a = host_args("w", &n, 3);
         assert_eq!(a[1], Value::U32(3));
         assert_eq!(a[2], Value::str(""));
         assert_eq!(hint(&a, "urgency"), Some(&Value::Byte(2)));
@@ -618,7 +613,7 @@ mod tests {
         assert_eq!(a[5], Value::Array(Type::Str, vec![]));
         assert_eq!(a[7], Value::I32(3_600_000));
         for (icon, ok) in [("dialog-information", true), ("file:///etc/passwd", false), ("../x", false), (".hidden", false)] {
-            let a = host_args("w", "#000000", &Notify { icon: icon.into(), ..Default::default() }, 0);
+            let a = host_args("w", &Notify { icon: icon.into(), ..Default::default() }, 0);
             assert_eq!(a[2] == Value::str(icon), ok, "{icon}");
         }
     }

@@ -71,7 +71,7 @@ fn free_display(start: u32, taken: &dyn Fn(u32) -> bool) -> u32 {
 /// org.freedesktop.Notifications. The service directory of the sandbox is
 /// before the directories of the system (the first file of a name wins), so
 /// the bus starts the bridge (notify_bridge.rs) and never the notification
-/// server of the host (dunst) in the sandbox. `socket` is the socket of the
+/// server of the host in the sandbox. `socket` is the socket of the
 /// notifications of the host, or "": then the bridge stops with an error.
 fn bus_files(services: &str, exe: &str, socket: &str, session_conf: &str) -> (String, String) {
     let xml = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -248,7 +248,7 @@ mod tests {
     /// for org.freedesktop.Notifications, not the notification server of
     /// the system. Without dbus-daemon, the test does not run.
     #[test]
-    fn the_bus_starts_the_bridge_and_not_dunst() {
+    fn the_bus_starts_the_bridge_and_not_the_server_of_the_system() {
         use crate::dbus::{Conn, Message, Value};
         let dir = std::env::temp_dir().join(format!("sandbox-init-bus-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -263,8 +263,8 @@ mod tests {
             fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             path
         };
-        let dunst = fake("dunst");
-        fs::write(format!("{system}/org.knopwob.dunst.service"), format!("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec={dunst}\n")).unwrap();
+        let server = fake("server");
+        fs::write(format!("{system}/org.example.Notifications.service"), format!("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec={server}\n")).unwrap();
         let services = format!("{d}/sandbox-dbus/services");
         fs::create_dir_all(&services).unwrap();
         let (config, service) = bus_files(&services, &fake("bridge"), "", tools::dbus_session_conf());

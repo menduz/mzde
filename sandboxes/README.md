@@ -196,19 +196,19 @@ runs the unit tests.
   server of the host (`notifications`, default true). The private bus has a
   service file of `org.freedesktop.Notifications` before the files of the
   system, so it starts `sandbox __notify_bridge` (src/notify_bridge.rs) and
-  never a dunst of the sandbox. The bridge sends each notification on a
-  socket of the container to `sandbox __notify_host` (src/notify_host.rs),
-  which the container starts on the host. The host side does not trust
-  the sandbox: the summary starts with `NAME: `, the app name is
-  `NAME: app`, the border and the background have the color of the sandbox (`frcolor`,
-  `bgcolor`; black or white text; a critical notification keeps the
-  background of the host), an icon
+  never a notification server of the system in the sandbox. The bridge
+  sends each notification on a socket of the container to
+  `sandbox __notify_host` (src/notify_host.rs), which the container starts
+  on the host, in the slice of the sandbox: kwm, the notification server of
+  the host, shows the name of the sandbox in a tag from that cgroup. The
+  host side does not trust the sandbox: the app name is `NAME: app`, an icon
   is only a name of the icon theme, only urgency, category, transient,
-  resident, value and image-data go to the host, the notifications have no
+  resident, value, image-data and the colors of the program (`fgcolor`,
+  `bgcolor`, `frcolor`, `hlcolor`, checked) go to the host, the notifications have no
   actions (a click only closes them; the sandbox gets no ActionInvoked), a
   sandbox can replace or close only its own notifications, at the unique
-  name of the server that gave the ID (after a restart of dunst the bus
-  refuses the call; it never reaches the new dunst), it gets
+  name of the server that gave the ID (after a restart of the server the
+  bus refuses the call; it never reaches the new server), it gets
   NotificationClosed only for its notifications and only from that server,
   and it can send 20 notifications at once, then 5 each second. src/dbus.rs is the
   D-Bus client of both (the wire protocol, no libdbus). A run without a

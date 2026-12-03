@@ -7,8 +7,8 @@
 //!
 //! notify-send sends the notification on the session bus of the host. A
 //! notification of a sandbox replaces the last notification of the same
-//! sandbox (the stack tag of dunst, and the synchronous hint of other
-//! servers). A notification never makes the service fail: an error is only
+//! sandbox (the stack tag hints x-dunst-stack-tag and
+//! x-canonical-private-synchronous, which kwm reads). A notification never makes the service fail: an error is only
 //! a message in the journal.
 //!
 //! `sandbox run --notify` also sends its error as a notification (refer to

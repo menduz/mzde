@@ -170,7 +170,7 @@ fn notify_helper(e: &Env, name: &str, path: &str) -> Option<(libc::pid_t, String
     let _ = fs::remove_file(path);
     let started = UnixListener::bind(path).map_err(|err| format!("cannot make the socket {path}: {err}")).and_then(|l| {
         Command::new(process::self_exe())
-            .args(["__notify_host", name, &e.color])
+            .args(["__notify_host", name])
             .stdin(Stdio::from(OwnedFd::from(l)))
             .stdout(Stdio::null())
             .spawn()

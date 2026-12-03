@@ -132,7 +132,7 @@ fn notifications_go_to_the_host_with_the_name_of_the_sandbox() {
     let socket = dir.join("notify");
     let listener = UnixListener::bind(&socket).unwrap();
     let address = host_bus.address.clone();
-    std::thread::spawn(move || crate::notify_host::serve(listener, "work", "#008080", &address));
+    std::thread::spawn(move || crate::notify_host::serve(listener, "work", &address));
     let (address, path) = (sandbox_bus.address.clone(), socket.to_str().unwrap().to_string());
     std::thread::spawn(move || crate::notify_bridge::run(&address, &path));
     wait_owner(&mut client, NOTIFICATIONS);
@@ -140,18 +140,20 @@ fn notifications_go_to_the_host_with_the_name_of_the_sandbox() {
     let rule = format!("type='signal',interface='{NOTIFICATIONS}'");
     dbus_call(&mut client, "AddMatch", vec![Value::str(&rule)]);
 
-    // The first notification: the name of the sandbox, only some hints, no
-    // path as the icon.
-    let r = notify(&mut client, 0, "Hello\nworld", vec![("urgency", Value::Byte(1)), ("x-dunst-stack-tag", Value::str("host"))]).unwrap();
+    // The first notification: the name of the sandbox in the app name, only
+    // some hints, the colors of the program, no path as the icon.
+    let r = notify(&mut client, 0, "Hello\nworld", vec![("urgency", Value::Byte(1)), ("x-dunst-stack-tag", Value::str("host")), ("bgcolor", Value::str("#2040ff")), ("fgcolor", Value::str("not a color"))]).unwrap();
     assert_eq!(r.body, [Value::U32(41)]);
     let args = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(args[0], Value::str("work: app"));
     assert_eq!(args[1], Value::U32(0));
     assert_eq!(args[2], Value::str(""));
-    assert_eq!(args[3], Value::str("work: Hello world"));
+    assert_eq!(args[3], Value::str("Hello world"));
     assert_eq!(args[7], Value::I32(5000));
     assert_eq!(hint(&args, "urgency"), Some(&Value::Variant(Box::new(Value::Byte(1)))));
-    assert_eq!(hint(&args, "frcolor"), Some(&Value::Variant(Box::new(Value::str("#99cccc")))));
+    assert_eq!(hint(&args, "bgcolor"), Some(&Value::Variant(Box::new(Value::str("#2040ff")))));
+    assert_eq!(hint(&args, "fgcolor"), None);
+    assert_eq!(hint(&args, "frcolor"), None);
     assert_eq!(hint(&args, "x-dunst-stack-tag"), None);
     // No actions.
     assert_eq!(args[5], Value::Array(Type::Str, vec![]));
@@ -200,7 +202,7 @@ fn start_forwarding(dir: &std::path::Path, host: &str, sandbox: &str) {
     let socket = dir.join("notify");
     let listener = UnixListener::bind(&socket).unwrap();
     let address = host.to_string();
-    std::thread::spawn(move || crate::notify_host::serve(listener, "work", "#008080", &address));
+    std::thread::spawn(move || crate::notify_host::serve(listener, "work", &address));
     let (address, path) = (sandbox.to_string(), socket.to_str().unwrap().to_string());
     std::thread::spawn(move || crate::notify_bridge::run(&address, &path));
 }

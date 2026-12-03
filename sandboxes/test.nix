@@ -6,6 +6,10 @@
   # The OpenSnitch fork (overlays.opensnitch of flake.nix), for the sandbox
   # with opensnitch.
   opensnitchOverlay ? null,
+  # river and kwm of flake.nix, for the notifications of kwm: the tag of the
+  # sandbox comes from the cgroup of the container. null: no such subtest.
+  river ? null,
+  kwm ? null,
 }:
 { pkgs, ... }:
 let
@@ -72,6 +76,29 @@ let
 
 
     asyncio.run(main())
+  '';
+  # The pixels of a color in the column of the notifications of kwm (the
+  # right 424 pixels of the output, below the bar): their number.
+  countPixels = pkgs.writeText "count-pixels.py" ''
+    import sys
+    from PIL import Image
+    image = Image.open(sys.argv[1]).convert("RGB")
+    color = tuple(int(sys.argv[2][i:i + 2], 16) for i in (0, 2, 4))
+    width, height = image.size
+    px = image.load()
+    print(sum(1 for x in range(width - 424, width) for y in range(20, height) if px[x, y] == color))
+  '';
+  # The most frequent colors of the column of the notifications, for the
+  # log of a failed test.
+  topColors = pkgs.writeText "top-colors.py" ''
+    import collections
+    import sys
+    from PIL import Image
+    image = Image.open(sys.argv[1]).convert("RGB")
+    width, height = image.size
+    px = image.load()
+    counts = collections.Counter(px[x, y] for x in range(width - 424, width) for y in range(0, height))
+    print(image.size, [("%02x%02x%02x" % c, n) for c, n in counts.most_common(8)])
   '';
   # The settings portal of the host: color-scheme is the number in the file
   # of its argument. After a change of the file, it sends SettingChanged.
@@ -161,6 +188,8 @@ in
     environment.systemPackages = [
       fakeNotifications
       fakePortal
+      (pkgs.python3.withPackages (ps: [ ps.pillow ]))
+      pkgs.grim
       pkgs.dconf
       pkgs.curl
       pkgs.libnotify
@@ -168,8 +197,14 @@ in
       pkgs.openssh
       pkgs.procps
       pkgs.socat
+    ]
+    ++ pkgs.lib.optionals (kwm != null) [
+      river
+      kwm
     ];
     nixpkgs.overlays = pkgs.lib.optional (opensnitchOverlay != null) opensnitchOverlay;
+    # The font of the bar of kwm (config.def.zon).
+    fonts.packages = [ pkgs.terminus_font ];
     # The daemon of a sandbox makes its nftables rules in a user namespace,
     # where the kernel does not load modules.
     boot.kernelModules = [
@@ -638,18 +673,22 @@ in
         client.succeed(f"su - alice -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus fake-notifications {notif_log} >/tmp/fake-notifications.out 2>&1 &'")
         has_owner = "dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.Notifications | grep -q true"
         client.wait_until_succeeds(run + has_owner + "'")
-        for env, color in [("net", "#008080"), ("gnet", "#800080")]:
+        for env in ["net", "gnet"]:
             client.succeed(f"rm -f {notif_log}")
             # The private bus starts the bridge; the container sends the
             # notification to the server of the host.
-            sc(env, "notify-send -u critical -i /etc/passwd -h string:x-dunst-stack-tag:host hello body")
+            sc(env, "notify-send -u critical -i /etc/passwd -h string:x-dunst-stack-tag:host -h string:bgcolor:#2040ff -h string:fgcolor:white hello body")
             n = json.loads(client.succeed(f"cat {notif_log}").splitlines()[-1])
+            # The name of the sandbox only before the app name: the server
+            # of the host shows a tag from the cgroup (kwm).
             assert n["app"] == f"{env}: notify-send", n
-            assert n["summary"] == f"{env}: hello" and n["body"] == "body", n
+            assert n["summary"] == "hello" and n["body"] == "body", n
             assert n["icon"] == "", n
-            assert n["hints"].get("urgency") == 2 and n["hints"].get("frcolor") == color, n
-            # Critical: the background of the host.
-            assert "bgcolor" not in n["hints"], n
+            assert n["hints"].get("urgency") == 2, n
+            # The colors of the program, when they are colors; never the
+            # colors of the sandbox.
+            assert n["hints"].get("bgcolor") == "#2040ff", n
+            assert "fgcolor" not in n["hints"] and "frcolor" not in n["hints"], n
             assert "x-dunst-stack-tag" not in n["hints"], n
             # The server of the sandbox is the bridge, not the server of the
             # host.
@@ -661,6 +700,51 @@ in
         sc("quiet", "notify-send nope", ok=False)
         client.fail(f"test -e {notif_log}")
         client.succeed("pkill -u alice -f fake-notifications")
+
+    with subtest("the notifications of kwm"):
+        # kwm is the notification server of the host. A notification of a
+        # sandbox shows the tag of the sandbox (its color, #008080 for net):
+        # kwm takes the sandbox from the cgroup of the container, not from
+        # the text. The program keeps its colors.
+        if ${if kwm != null then "True" else "False"}:
+            client.wait_until_fails(run + has_owner + "'")
+            client.succeed(run + "WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 river -no-xwayland -c \"kwm -log-level debug\" >/tmp/river.log 2>&1 &'")
+            client.wait_until_succeeds(run + has_owner + "'")
+            info = client.succeed(run + "dbus-send --session --print-reply --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.GetServerInformation'")
+            assert '"kwm"' in info, info
+            display = client.succeed("ls /run/user/1000 | grep -m1 -E '^wayland-[0-9]+$'").strip()
+            sc("net", "notify-send -h string:bgcolor:#2040ff hello body")
+            client.wait_until_succeeds("grep -q 'notify 1 from .*sandbox net' /tmp/river.log")
+            client.succeed(run + "notify-send host-hello'")
+            try:
+                client.wait_until_succeeds("grep -q 'from .*sandbox -): host-hello' /tmp/river.log", timeout=30)
+            except Exception:
+                print(client.succeed("grep -E 'notify|error|warn|panic' /tmp/river.log | tail -60"))
+                raise
+            client.sleep(1)
+            client.succeed(run + f"WAYLAND_DISPLAY={display} grim /tmp/kwm.png'")
+            client.copy_from_vm("/tmp/kwm.png", "")
+            print(client.succeed("python3 ${topColors} /tmp/kwm.png"))
+            teal = int(client.succeed("python3 ${countPixels} /tmp/kwm.png 008080"))
+            blue = int(client.succeed("python3 ${countPixels} /tmp/kwm.png 2040ff"))
+            assert teal > 100, f"the tag of the sandbox: {teal} pixels"
+            assert blue > 5000, f"the background of the program: {blue} pixels"
+            # The history: the sandbox of each notification, from the
+            # cgroup; the summary as the program gave it.
+            control = "busctl --user --json=short call io.github.menduz.kwm /io/github/menduz/kwm/Notifications io.github.menduz.kwm.Notifications"
+            client.succeed(run + control + " CloseAll'")
+            history = json.loads(client.succeed(run + control + " History'"))["data"][0]
+            # Also there: the notifications of the container itself, as
+            # "Sandbox net stopped" (in the slice of net, thus with its tag).
+            by_summary = {h["summary"]["data"]: h for h in history}
+            host, sandboxed = by_summary["host-hello"], by_summary["hello"]
+            assert history.index(host) < history.index(sandboxed), history
+            assert host["sandbox"]["data"] == "", host
+            assert sandboxed["sandbox"]["data"] == "net", sandboxed
+            assert sandboxed["appname"]["data"] == "net: notify-send", sandboxed
+            # A program in the sandbox cannot read the history.
+            out = sc("net", "busctl --user call io.github.menduz.kwm /io/github/menduz/kwm/Notifications io.github.menduz.kwm.Notifications History 2>&1", ok=False)
+            client.succeed("pkill -u alice -x river")
 
     with subtest("color scheme of the host"):
         key = "/org/gnome/desktop/interface/color-scheme"
