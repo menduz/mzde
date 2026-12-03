@@ -47,9 +47,11 @@ let
   # test-security-context.py of kwm: the terminal of the sandbox "code" gets
   # a Wayland socket with the security context of the sandbox, as with the
   # sandbox launcher. kwm then shows the sandbox, not the warning of a
-  # cgroup without a security context (src/kwm/sandbox.zig in kwm).
+  # cgroup without a security context (src/kwm/sandbox.zig in kwm). Pillow
+  # reads a pixel of a screenshot: the phase of a flashing notification.
   python = pkgs.python3.withPackages (ps: [
     ps.dbus-next
+    ps.pillow
     ps.pywayland
   ]);
   waylandProtocols =
@@ -130,6 +132,9 @@ let
           variant = config.programs.win-classic-theme.variant;
         }
       }
+      ${lib.optionalString (variant == "notifications") ''
+        ALERT_COLOR=${config.mzde.colors.critical}
+      ''}
       ${lib.optionalString (variant == "sandbox" || variant == "notifications") ''
         SANDBOX_BIN=${lib.getExe config.programs.sandboxes.package}
         SANDBOXES_CONFIG=${config.programs.sandboxes.configFile}

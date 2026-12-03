@@ -291,14 +291,34 @@ if [ "$variant" = notifications ]; then
     -i "$(icon utilities-terminal)" -h int:value:70 "Build" "kwm: 70%"
 fi
 
+# alert_shown <png>: the critical notification, the first one, shows in
+# the phase with the colors of the alert (it flashes as a widget of the bar
+# with the class "blink"), or the variant has no ALERT_COLOR.
+alert_shown() {
+  [ -z "${ALERT_COLOR:-}" ] && return 0
+  python3 - "$1" "$ALERT_COLOR" <<'PY'
+import sys
+from PIL import Image
+r, g, b = Image.open(sys.argv[1]).convert("RGB").getpixel((1270, 30))
+sys.exit(0 if "#%02x%02x%02x" % (r, g, b) == sys.argv[2].lower() else 1)
+PY
+}
+
 # The screenshot when two screenshots in a row are equal: the windows have
-# drawn, the widgets have updated, and the tray has its icons.
+# drawn, the widgets have updated, and the tray has its icons. With a
+# flashing notification, only the screenshots in the phase of the alert
+# count, so the screenshot is always the same. 1 s is a multiple of the
+# period of the flashing (2 x 150 ms): such screenshots can stay in the
+# phase off for many seconds.
+interval=1
+[ -n "${ALERT_COLOR:-}" ] && interval=0.37
 sleep 3
 grim "$work/previous.png"
 stable=
-for _ in $(seq 30); do
-  sleep 1
+for _ in $(seq 60); do
+  sleep "$interval"
   grim "$work/current.png"
+  alert_shown "$work/current.png" || continue
   if cmp -s "$work/previous.png" "$work/current.png"; then
     stable=1
     break
