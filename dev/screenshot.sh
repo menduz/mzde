@@ -281,8 +281,12 @@ if [ "$variant" = notifications ]; then
       "3 files copied to ~/Projects" 2>/dev/null && break
     sleep 0.2
   done
+  # With actions notify-send waits for one: it runs in the background. kwm
+  # shows a button for each action.
   notify-send -t 0 -u critical -a power -i "$(icon battery-caution)" \
-    "Battery low" "10% left. Connect the charger."
+    -A suspend=Suspend -A settings="Power settings" \
+    "Battery low" "10% left. Connect the charger." &
+  sleep 0.5
   SANDBOX_NAME=code notify-send -t 0 -a "code: zig build" \
     -i "$(icon utilities-terminal)" -h int:value:70 "Build" "kwm: 70%"
 fi

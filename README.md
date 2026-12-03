@@ -53,9 +53,10 @@ kwm is the notification server: refer to `doc/dunst.md` in kwm.
 A notification has the colors of the title bar of the theme, or the colors that the program gives.
 A notification of a sandbox shows the name of the sandbox at its top right corner.
 kwm finds the sandbox from the program, not from the text of the notification.
+The actions of a notification are buttons at its bottom right, as in a dialog.
 The clock of the bar keeps the history of the notifications in its tooltip.
 
-![Three notifications at the top right: a critical one, one of the host, and a build of the code sandbox with a progress bar](screenshots/notifications.png)
+![Three notifications at the top right: a critical one with the buttons Suspend and Power settings, one of the host, and a build of the code sandbox with a progress bar](screenshots/notifications.png)
 
 ## Sandboxes
 
