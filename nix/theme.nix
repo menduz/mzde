@@ -100,7 +100,8 @@ let
     mkdir -p "$state"
     printf '%s\n' "$scheme" >"$state/scheme"
     # One notification: each one replaces the last one of toggle-theme (the
-    # stack tag of dunst, and the synchronous hint of other servers).
+    # stack tag hints x-dunst-stack-tag and x-canonical-private-synchronous,
+    # which kwm reads).
     ${pkgs.libnotify}/bin/notify-send -e -t 2000 -a toggle-theme \
       -h string:x-dunst-stack-tag:toggle-theme \
       -h string:x-canonical-private-synchronous:toggle-theme \

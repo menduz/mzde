@@ -53,7 +53,6 @@ let
     ".config/kwim/"
     ".config/river/"
     ".config/kanshi/"
-    ".config/dunst/"
     ".config/ghostty/"
     ".config/git/"
     ".gnupg/"
@@ -327,7 +326,7 @@ in
       description = ''
         More prefixes of the Home Manager files that the sandboxes do not
         get. mzde already hides the files of the session and of the desktop
-        (systemd, D-Bus, river, kwm, kanshi, dunst, Ghostty, git, GnuPG).
+        (systemd, D-Bus, river, kwm, kanshi, Ghostty, git, GnuPG).
       '';
     };
 

@@ -464,22 +464,26 @@ let
     '';
   };
 
-  # The clock and the notifications of dunst in one kwm widget: the time
-  # (the format of the clock widget of kwm), then a dot while dunst keeps
-  # notifications. The tooltip has the date, the number of notifications and
-  # the last 10 of the history. The script wakes at each minute and every 5
+  # The clock and the notifications of kwm in one kwm widget: the time
+  # (the format of the clock widget of kwm), then a dot while kwm keeps
+  # notifications in its history. The tooltip has the date, the number of
+  # notifications and the last 10 of the history. The script wakes at each minute and every 5
   # seconds, for the notifications.
   clockStatus = pkgs.writeShellApplication {
     name = "clock-status";
     runtimeInputs = [
-      pkgs.dunst
+      pkgs.systemd
       pkgs.jq
       pkgs.coreutils
     ];
     text = ''
       last=""
       while :; do
-        history=$(dunstctl history 2>/dev/null) || history='{"data":[[]]}'
+        # The history of the notifications of kwm, the newest first (the
+        # method History of src/kwm/notify_bus.zig).
+        history=$(busctl --user --json=short call io.github.menduz.kwm \
+          /io/github/menduz/kwm/Notifications io.github.menduz.kwm.Notifications \
+          History 2>/dev/null) || history='{"data":[[]]}'
         line=$(printf '%s' "$history" | jq -c --arg time "$(date '+%a %d %H:%M')" --arg date "$(date '+%A %-d %B %Y')" '
           (.data[0] // []) as $items
           | {
@@ -584,8 +588,8 @@ in
             on_click = btop;
           };
         }
-        # The clock with the notifications of dunst: a dot while dunst
-        # keeps notifications, and the last ones in the tooltip.
+        # The clock with the notifications of kwm: a dot while kwm keeps
+        # notifications, and the last ones in the tooltip.
         (cfg.lib.scriptWidget { exec = lib.getExe clockStatus; })
       ])
       # The last widgets: the eye and the media players. Only one of the
