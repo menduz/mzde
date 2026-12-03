@@ -13,6 +13,7 @@ mzde is a NixOS desktop with [river](https://codeberg.org/river/river),
 - Use Super+Alt 1 for a screenshot, or Super+Alt 4 to select an area.
 - swayidle locks the screen, switches off the displays, and suspends the system.
 - The bar shows tags, system activity, notifications, and the system tray.
+- kwm shows the notifications in the colors of the theme. A notification of a sandbox shows the name of the sandbox.
 - Sandboxes have separate home directories, network settings, and colors. kwm shows the sandbox name on each window.
 
 ## Use
@@ -45,6 +46,16 @@ Import the mzde and Home Manager NixOS modules in your system configuration:
 
 Select the `river` session in the display manager.
 Use `mzde.sessionTarget` (`river-session.target`) for session services.
+
+## Notifications
+
+kwm is the notification server: refer to `doc/dunst.md` in kwm.
+A notification has the colors of the title bar of the theme, or the colors that the program gives.
+A notification of a sandbox shows the name of the sandbox at its top right corner.
+kwm finds the sandbox from the program, not from the text of the notification.
+The clock of the bar keeps the history of the notifications in its tooltip.
+
+![Three notifications at the top right: a critical one, one of the host, and a build of the code sandbox with a progress bar](screenshots/notifications.png)
 
 ## Sandboxes
 

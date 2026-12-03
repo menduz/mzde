@@ -1,7 +1,8 @@
 # The screenshots of mzde: river with the headless backend of wlroots, kwm
 # with the configuration of the module, Ghostty and Thunar, in the dark and in
-# the light scheme of the theme; and a terminal of the sandbox "code" above two
-# terminals of the host. Refer to screenshot.sh.
+# the light scheme of the theme; a terminal of the sandbox "code" above two
+# terminals of the host; and the notifications of kwm, one of them of the
+# sandbox "code". Refer to screenshot.sh.
 #
 # The demo system (demo.nix) gives the files of the home directory, so the
 # screenshots show the configuration that a user of mzde gets. The bar always
@@ -41,6 +42,32 @@ let
     $CC -shared -fPIC -O2 -Wall -Wextra -o "$out/lib/mzde-screenshot-preload.so" \
       ${./screenshot-preload.c} -ldl
   '';
+
+  # The pywayland module of the security context protocol, for
+  # test-security-context.py of kwm: the terminal of the sandbox "code" gets
+  # a Wayland socket with the security context of the sandbox, as with the
+  # sandbox launcher. kwm then shows the sandbox, not the warning of a
+  # cgroup without a security context (src/kwm/sandbox.zig in kwm).
+  python = pkgs.python3.withPackages (ps: [
+    ps.dbus-next
+    ps.pywayland
+  ]);
+  waylandProtocols =
+    pkgs.runCommand "mzde-screenshot-protocols"
+      {
+        nativeBuildInputs = [
+          python
+          pkgs.pkg-config
+          pkgs.wayland-scanner
+        ];
+      }
+      ''
+        mkdir -p $out/kwm_test_protocols
+        touch $out/kwm_test_protocols/__init__.py
+        pywayland-scanner -o $out/kwm_test_protocols -i \
+          ${pkgs.wayland-scanner}/share/wayland/wayland.xml \
+          ${pkgs.wayland-protocols}/share/wayland-protocols/staging/security-context/security-context-v1.xml
+      '';
 
   # The fonts of the demo system: Inter for GTK, Terminus for the bar, the
   # Nerd Font symbols for the icons of the widgets, DejaVu for the other
@@ -103,7 +130,7 @@ let
           variant = config.programs.win-classic-theme.variant;
         }
       }
-      ${lib.optionalString (variant == "sandbox") ''
+      ${lib.optionalString (variant == "sandbox" || variant == "notifications") ''
         SANDBOX_BIN=${lib.getExe config.programs.sandboxes.package}
         SANDBOXES_CONFIG=${config.programs.sandboxes.configFile}
         SANDBOX_COLOR=${sandbox.color}
@@ -123,7 +150,8 @@ let
       pkgs.xfconf
       pkgs.grim
       pkgs.dbus
-      (pkgs.python3.withPackages (ps: [ ps.dbus-next ]))
+      pkgs.libnotify
+      python
       pkgs.coreutils
       pkgs.findutils
     ];
@@ -137,6 +165,8 @@ let
       export PRELOAD_LIB=${preload}/lib/screenshot-preload.so
       export MZDE_PRELOAD_LIB=${preload}/lib/mzde-screenshot-preload.so
       export TRAY_SCRIPT=${inputs.kwm}/nix/screenshot-tray.py
+      export SECURITY_CONTEXT_SCRIPT=${inputs.kwm}/nix/test-security-context.py
+      export PYTHONPATH=${waylandProtocols}
       # Ghostty needs OpenGL. Mesa draws with the processor (llvmpipe) into
       # shared memory, so no GPU is necessary.
       export MESA_EGL_VENDOR=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
@@ -149,6 +179,7 @@ let
     "dark"
     "light"
     "sandbox"
+    "notifications"
   ];
 in
 {

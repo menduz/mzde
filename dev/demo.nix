@@ -1,11 +1,12 @@
 # The demo system of the screenshots: mzde with the theme settings and the
 # sandbox "code" of nix-config, the configuration of its author. The argument
-# is the screenshot: "dark", "light", or "sandbox" (the dark scheme, with the
-# sandbox "code").
+# is the screenshot: "dark", "light", "sandbox" (the dark scheme, with the
+# sandbox "code"), or "notifications" (the same, with notifications of kwm).
 scene:
 { config, ... }:
 let
-  variant = if scene == "sandbox" then "dark" else scene;
+  withSandbox = scene == "sandbox" || scene == "notifications";
+  variant = if withSandbox then "dark" else scene;
   theme = {
     inherit variant;
     name = "win-classic";
@@ -48,7 +49,7 @@ in
   home-manager.sharedModules = [ { programs.win-classic-theme = theme; } ];
 
   programs.sandboxes = {
-    enable = scene == "sandbox";
+    enable = withSandbox;
     environments.code = {
       description = "code and editors";
       winTheme.preset = "teal";

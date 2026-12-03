@@ -6,6 +6,9 @@
 #   - sandbox: two Ghostty windows on the host, and a floating Ghostty in the
 #     sandbox "code", with the Ghostty configuration, the GTK theme and the
 #     GSettings of that sandbox.
+#   - notifications: Thunar and Ghostty, and three notifications of kwm: a
+#     critical one, one of the host, and one of a program of the sandbox
+#     "code" with a progress bar: kwm shows the tag of the sandbox.
 #
 # Run it with the environment of `mzde-screenshot` in screenshots.nix.
 #
@@ -246,11 +249,42 @@ ls --color=always
 printf '%s \033[1;34m~/code\033[0m $ ' "$badge"
 exec sleep infinity
 SHELL
+  # The Wayland socket of the sandbox, with its security context.
+  python3 "$SECURITY_CONTEXT_SCRIPT" "$XDG_RUNTIME_DIR/code.sock" code "$work/code.ready" &
+  pids+=("$!")
+  for _ in $(seq 50); do
+    [ -s "$work/code.ready" ] && break
+    sleep 0.1
+  done
+  if [ ! -s "$work/code.ready" ]; then
+    echo "mzde-screenshot: test-security-context.py did not start" >&2
+    exit 1
+  fi
   HOME=$sandbox_home XDG_CONFIG_HOME=$sandbox_home/.config \
-    GTK_THEME=$SANDBOX_THEME \
+    WAYLAND_DISPLAY=$XDG_RUNTIME_DIR/code.sock GTK_THEME=$SANDBOX_THEME \
     SANDBOX_NAME=code SANDBOX_COLOR=$SANDBOX_COLOR SANDBOX_BIN=$SANDBOX_BIN \
     ghostty_llvmpipe -e bash "$work/sandbox-shell.sh" >"$work/ghostty-code.log" 2>&1 &
   pids+=("$!")
+fi
+
+# The notifications: kwm is the notification server when its tray is on the
+# bus. They do not expire (-t 0), so the screen becomes stable. The icons are
+# files of the icon themes of the demo: without the settings portal, kwm
+# looks names up only in hicolor. SANDBOX_NAME puts notify-send in the slice
+# of the sandbox "code" (screenshot-preload.c), as the bridge of a sandbox.
+if [ "$variant" = notifications ]; then
+  icon() {
+    find -L "$HOME_PATH/share/icons" -path '*/32/*' -name "$1.png" 2>/dev/null | sort | head -n 1
+  }
+  for _ in $(seq 50); do
+    notify-send -t 0 -a Thunar -i "$(icon folder)" "Copy finished" \
+      "3 files copied to ~/Projects" 2>/dev/null && break
+    sleep 0.2
+  done
+  notify-send -t 0 -u critical -a power -i "$(icon battery-caution)" \
+    "Battery low" "10% left. Connect the charger."
+  SANDBOX_NAME=code notify-send -t 0 -a "code: zig build" \
+    -i "$(icon utilities-terminal)" -h int:value:70 "Build" "kwm: 70%"
 fi
 
 # The screenshot when two screenshots in a row are equal: the windows have
