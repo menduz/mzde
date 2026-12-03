@@ -23,6 +23,7 @@ mod notify_host;
 mod outdated;
 mod plan;
 mod process;
+mod ps;
 mod pty;
 mod run;
 mod systemd;
@@ -92,7 +93,7 @@ fn main() {
         "list" => cli::cmd_list(rest),
         "show" => cli::cmd_show(rest),
         "pick" => cli::cmd_pick(rest),
-        "ps" => cli::cmd_ps(),
+        "ps" => cli::cmd_ps(rest),
         "stop" => cli::cmd_stop(rest),
         "logs" => cli::cmd_logs(rest),
         "home" => cli::cmd_home(rest),

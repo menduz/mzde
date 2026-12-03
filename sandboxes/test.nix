@@ -913,6 +913,15 @@ in
         assert "/sandbox.slice/sandbox-net.slice/sandbox-net-" in cgroup, cgroup
         # The container is in the same slice.
         assert "sandbox-net.slice" in client.succeed(run + "systemctl --user show -p Slice sandbox@net.service'")
+        # `sandbox ps NAME` shows only NAME, with the process tree of each
+        # unit: the program is below the run, not only the first process.
+        out = client.succeed(run + "sandbox ps net'")
+        print(out)
+        assert re.search(rf"^ +{pid} +.*└─ sleep 300$", out, re.M), out
+        assert re.search(r"^ +[0-9]+ +.*─ sandbox-init", out, re.M), out
+        assert all(l.startswith(("SANDBOX ", "net ", " ")) for l in out.splitlines()), out
+        out = client.fail(run + "sandbox ps nosuch 2>&1'")
+        assert "nosuch" in out, out
         client.succeed(run + "sandbox stop net'")
         client.wait_until_fails("pgrep -u alice -xf 'sleep 300'")
         assert not active("net")

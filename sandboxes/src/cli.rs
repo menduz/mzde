@@ -1,5 +1,5 @@
 //! The small subcommands: list, show, pick, ps, stop, host, current, home,
-//! backends.
+//! backends. Refer to ps.rs for the process tree of `ps`.
 
 use serde_json::Value;
 use std::io::{IsTerminal, Write};
@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use crate::config::{Config, Net};
 use crate::plan::{self, Mode, Request};
 use crate::process;
+use crate::ps;
 use crate::run::{container_dir, mktemp_dir};
 use crate::systemd;
 use crate::util;
@@ -31,8 +32,9 @@ pub const USAGE: &str = "Usage: sandbox COMMAND [ARGUMENTS]
   pick [--host] [--gui]   Select a sandbox in the menu and print its name.
                           With --host, the menu also shows \"host\". With --gui,
                           the menu shows only the sandboxes with gui.
-  ps                      Show the programs that run in sandboxes, and the
-                          containers.
+  ps [NAME]               Show the containers and the programs that run in
+                          sandboxes (only in NAME, with NAME), each with the
+                          tree of its processes.
   stop NAME               Stop all programs of the sandbox NAME.
   logs NAME [ARGS...]     Show the log of the container of NAME (journalctl
                           --user -u sandbox@NAME, with ARGS, for example -f).
@@ -303,25 +305,48 @@ fn units(config: &Config, kind: &str, pattern: &str) -> Vec<String> {
     out.lines().filter_map(|l| l.split_whitespace().next().map(str::to_string)).collect()
 }
 
-pub fn cmd_ps() {
+pub fn cmd_ps(args: &[String]) {
     let config = load();
+    let name = match args {
+        [] => None,
+        [name] => {
+            config.env(name).unwrap_or_else(|e| die!("{e}"));
+            Some(name.as_str())
+        }
+        _ => die!("usage: sandbox ps [NAME]"),
+    };
     let config_now = util::readlink_f(&util::env("SANDBOX_CONFIG").unwrap_or_else(|| crate::config::DEFAULT_PATH.into()));
-    println!("{:<12} {:<8} COMMAND", "SANDBOX", "PID");
+    // One write at the end. A reader that stops after the first lines (grep
+    // -q) then does not stop the command between two calls of systemctl.
+    let mut out = format!("{:<12} {:<8} COMMAND\n", "SANDBOX", "PID");
     // The containers. A container that started with a different
     // configuration has the mounts of that configuration.
-    for unit in units(&config, "service", "sandbox@*") {
+    for unit in units(&config, "service", &format!("sandbox@{}.service", name.unwrap_or("*"))) {
         let name = container_of(&unit);
         let pid = unit_property(&config, &unit, "MainPID");
         let started = std::fs::read_to_string(format!("{}/config", container_dir(name))).unwrap_or_default();
         let stale = if stale(&started, &config_now) { " (stale: the configuration changed; sandbox stop to restart it)" } else { "" };
-        println!("{name:<12} {pid:<8} [container]{stale}");
+        out += &format!("{name:<12} {pid:<8} [container]{stale}\n");
+        out += &tree(&config, &unit);
     }
-    for unit in units(&config, "scope", "sandbox-*") {
+    for unit in units(&config, "scope", &format!("sandbox-{}-*", name.unwrap_or("*"))) {
         let name = sandbox_of_scope(&unit);
         let pid = unit_property(&config, &unit, "MainPID");
         let desc = unit_property(&config, &unit, "Description");
-        println!("{name:<12} {pid:<8} {}", command_of(name, &desc));
+        out += &format!("{name:<12} {pid:<8} {}\n", command_of(name, &desc));
+        out += &tree(&config, &unit);
     }
+    // A reader that stopped is not an error.
+    let _ = std::io::stdout().write_all(out.as_bytes());
+}
+
+/// The processes of the unit, as a tree, for the lines below the line of
+/// the unit. The column of the sandbox is empty.
+fn tree(config: &Config, unit: &str) -> String {
+    ps::tree_lines(&ps::of_cgroup(&unit_property(config, unit, "ControlGroup")))
+        .into_iter()
+        .map(|(pid, line)| format!("{:<12} {pid:<8} {line}\n", ""))
+        .collect()
 }
 
 /// The sandbox of the service sandbox@NAME.service.

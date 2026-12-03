@@ -71,9 +71,22 @@ web       #800080   gvisor  inet-only  gui,audio          ...
 vault     #599764   bwrap   none       gui                ...
 $ sandbox run work -- ghostty
 $ sandbox run web -- firefox
-$ sandbox ps
+$ sandbox ps                 # each unit with the tree of its processes
 SANDBOX      PID      COMMAND
-work         41213    ghostty
+work         8039     [container]
+             8039     └─ sandbox __container work
+             8045        ├─ sandbox __container_ns /run/user/1000/sandboxes/work/container
+             8050        │  └─ sandbox-backend-bwrap start /run/user/1000/sandboxes/work/container/plan.json
+             8051        │     └─ bwrap --info-fd 3 --die-with-parent ...
+             8052        │        └─ bwrap --info-fd 3 --die-with-parent ...
+             8053        │           ├─ sandbox-init
+             8059        │           └─ dbus-daemon --config-file=/run/user/1000/sandbox-dbus/session.conf ...
+             8046        └─ slirp4netns --configure --mtu=65520 ...
+work                  ghostty
+             8034     └─ sandbox run work -- ghostty
+             8065        └─ sandbox-backend-bwrap exec /run/user/1000/sandbox-work.XHV25Q/plan.json
+             8066           └─ ghostty
+$ sandbox ps work           # only the sandbox work
 $ sandbox stop work
 $ sandbox logs work -f      # the log of the container: journalctl --user -u sandbox@work
 $ sandbox show web          # the plan and the backend command, not started
