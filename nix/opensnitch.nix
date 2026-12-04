@@ -17,4 +17,16 @@ inputs: final: prev: {
     };
     vendorHash = "sha256-bxZoaX7Y8xKsqnfqmP50KDfks41xPTn4pf2is3mLccs=";
   });
+
+  # The pop-up beeps for a key that does nothing (only Ctrl+Return and
+  # Ctrl+Escape answer it). Qt cannot beep on Wayland, and XBell of Xwayland
+  # makes no sound: thus bell.oga of sound-theme-freedesktop, with paplay,
+  # as the notifications of kwm.
+  opensnitch-ui = prev.opensnitch-ui.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace opensnitch/utils/beep.py \
+        --replace-fail 'PLAYER = ""' 'PLAYER = "${final.lib.getExe' final.pulseaudio "paplay"}"' \
+        --replace-fail 'SOUND = ""' 'SOUND = "${final.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/bell.oga"'
+    '';
+  });
 }
