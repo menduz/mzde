@@ -293,13 +293,15 @@ fi
 
 # alert_shown <png>: the critical notification, the first one, shows in
 # the phase with the colors of the alert (it flashes as a widget of the bar
-# with the class "blink"), or the variant has no ALERT_COLOR.
+# with the class "blink"), or the variant has no ALERT_COLOR. The pixel is in
+# the right padding of its body, away from the close button, the edges and
+# the text.
 alert_shown() {
   [ -z "${ALERT_COLOR:-}" ] && return 0
   python3 - "$1" "$ALERT_COLOR" <<'PY'
 import sys
 from PIL import Image
-r, g, b = Image.open(sys.argv[1]).convert("RGB").getpixel((1270, 30))
+r, g, b = Image.open(sys.argv[1]).convert("RGB").getpixel((1265, 70))
 sys.exit(0 if "#%02x%02x%02x" % (r, g, b) == sys.argv[2].lower() else 1)
 PY
 }
