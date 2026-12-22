@@ -23,9 +23,34 @@ let
   # waylock takes the colors as 0xRRGGBB.
   hex = color: "0x${lib.removePrefix "#" color}";
 
+  # The status line of waylock (-status-fd): the programs that block sleep,
+  # with the check of the eye widget of the bar (widgets.nix). A "delay" lock
+  # does not block sleep. Each 2 seconds the script writes one line, empty
+  # when no lock blocks sleep. After waylock stops, the next write gets
+  # SIGPIPE and the script stops.
+  sleepBlockers = pkgs.writeShellApplication {
+    name = "waylock-sleep-blockers";
+    runtimeInputs = [
+      config.systemd.package
+      pkgs.jq
+      pkgs.coreutils
+    ];
+    text = ''
+      while true; do
+        line=$(systemd-inhibit --list --no-pager --json=short 2>/dev/null \
+          | jq -r '[.[] | select(.mode == "block" and any(.what | split(":")[]; . == "sleep")) | .who]
+            | unique | if . == [] then "" else "Sleep is blocked by: " + join(", ") end' \
+          || true)
+        printf '%s\n' "$line"
+        sleep 2
+      done
+    '';
+  };
+
   # waylock fills each output with one color: black when the session locks,
   # the desktop color after a key press, red after a wrong password. It shows
   # no image. The prompt is in the center, in Terminus (the default -font).
+  # Below it, a blinking line tells the programs that block sleep.
   # -fork-on-lock returns after the lock, as swaylock -f did: a child of
   # waylock holds the lock until the user unlocks.
   #
@@ -38,7 +63,8 @@ let
       ${waylock}/bin/waylock -fork-on-lock \
         -init-color 0x000000 \
         -input-color ${hex colors.desktop} \
-        -fail-color ${hex colors.lockFail} || exit
+        -fail-color ${hex colors.lockFail} \
+        -status-fd 3 3< <(${lib.getExe sleepBlockers}) || exit
     ''
     + lib.optionalString (cfg.lock.afterUnlock != null) ''
 

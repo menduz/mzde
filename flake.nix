@@ -109,7 +109,8 @@
         in
         {
           # The waylock prompt stays in the center after a change of the
-          # output. It tests the patches of river and waylock.
+          # output, and its status line blinks. It tests the patches of river
+          # and waylock.
           lock-prompt = pkgs.callPackage ./tests/lock-prompt.nix {
             inherit (p) river kwm waylock;
           };
