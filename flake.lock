@@ -41,11 +41,11 @@
     "kwm": {
       "flake": false,
       "locked": {
-        "lastModified": 1798245032,
-        "narHash": "sha256-UFCwwY9vBGxnOAZcr9Wr1jy/pJmzk9KaFDtvW3WIUNw=",
+        "lastModified": 1798245671,
+        "narHash": "sha256-RRI1IeAzqKDEsL/1P8dTVYXBu++NxWEdkPTP3KRu3cQ=",
         "ref": "refs/heads/master",
-        "rev": "406a4bb69bc6b0fddf01a2b59634f1da0033ad12",
-        "revCount": 779,
+        "rev": "c2fe8cf8e908394c82fa45e6e503ef233fb81672",
+        "revCount": 780,
         "type": "git",
         "url": "https://github.com/menduz/kwm.git"
       },
