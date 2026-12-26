@@ -623,6 +623,15 @@ in
       XKB_DEFAULT_LAYOUT = keymap.layout;
       XKB_DEFAULT_VARIANT = keymap.variant;
       XKB_DEFAULT_OPTIONS = keymap.options;
+      # Super+Ctrl+Alt+F12: river itself runs this command (the river fork,
+      # river/WmRestart.zig), also when kwm hangs and handles no key. kwm
+      # gets SIGKILL (only kwm: KillMode=process keeps the programs it
+      # started), then it starts again.
+      RIVER_WM_RESTART_COMMAND = lib.concatStringsSep "; " [
+        "${pkgs.systemd}/bin/systemctl --user kill --kill-whom=main --signal=SIGKILL kwm.service"
+        "${pkgs.systemd}/bin/systemctl --user reset-failed kwm.service"
+        "${pkgs.systemd}/bin/systemctl --user restart kwm.service"
+      ];
     };
 
     # The fonts of the bar (Terminus, and the Nerd Font symbols for the icons

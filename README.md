@@ -11,6 +11,7 @@ mzde is a NixOS desktop with [river](https://codeberg.org/river/river),
 - Hold Super for two seconds to show the key bindings.
 - Use Super+Shift O to change between the light and dark themes.
 - Use Super+Alt 1 for a screenshot, or Super+Alt 4 to select an area.
+- Use Super+Ctrl+Alt F12 to restart kwm when it hangs: river handles these keys itself.
 - swayidle locks the screen, switches off the displays, and suspends the system.
 - The bar shows tags, system activity, notifications, and the system tray.
 - kwm shows the notifications in the colors of the theme. A notification of a sandbox shows the name of the sandbox.
