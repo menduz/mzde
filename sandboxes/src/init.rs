@@ -8,6 +8,10 @@
 //!   SANDBOX_INIT_COLOR_SCHEME=F  the file of the color scheme of the host:
 //!                                write it to the GSettings of the private
 //!                                bus (color_scheme.rs)
+//!   SANDBOX_INIT_WAYPIPE=PATH    the Wayland socket wayland-0 of a waypipe
+//!                                server; PATH is the socket of the waypipe
+//!                                client on the host (gVisor, refer to
+//!                                plan::waypipe)
 //!   SANDBOX_INIT_X11=1           a private X server (xwayland-satellite)
 //!   SANDBOX_INIT_X11_DISPLAY=N   the first display number to try
 //!   SANDBOX_INIT_HOLD=1          the first process of the container of a
@@ -102,6 +106,19 @@ fn write_bus_files(dir: &str, socket: &str) -> String {
     }
 }
 
+/// The arguments of the waypipe server: it makes the Wayland socket
+/// `display`, and gives each client of it to the waypipe client of the
+/// socket `sock` on the host. The server stops when its command stops, and
+/// `exe __pause` stops only with the sandbox. No GPU: gVisor has no
+/// /dev/dri, and the buffers go as copies. No compression: the two ends are
+/// on one computer.
+fn waypipe_server_args(sock: &str, display: &str, exe: &str) -> Vec<String> {
+    ["--no-gpu", "--compress", "none", "--socket", sock, "--display", display, "server", "--", exe, "__pause"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
 pub fn main(args: &[String]) -> ! {
     let runtime = util::env("XDG_RUNTIME_DIR").unwrap_or_else(|| "/tmp".into());
     let envfile = format!("{runtime}/sandbox-init.env");
@@ -169,6 +186,31 @@ pub fn main(args: &[String]) -> ! {
         }
     }
 
+    // Before the X server: xwayland-satellite connects to wayland-0.
+    if let Some(sock) = util::env("SANDBOX_INIT_WAYPIPE").filter(|s| !s.is_empty()) {
+        let display = format!("{runtime}/wayland-0");
+        let log = format!("{runtime}/waypipe.log");
+        let out = fs::File::create(&log).ok();
+        let err = out.as_ref().and_then(|f| f.try_clone().ok());
+        let started = Command::new(tools::waypipe())
+            .args(waypipe_server_args(&sock, &display, &process::self_exe()))
+            .stdin(Stdio::null())
+            .stdout(out.map(Stdio::from).unwrap_or(Stdio::null()))
+            .stderr(err.map(Stdio::from).unwrap_or(Stdio::null()))
+            .spawn();
+        if started.is_ok() {
+            for _ in 0..100 {
+                if util::is_socket(&display) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if !util::is_socket(&display) {
+            eprintln!("sandbox-init: waypipe did not start; refer to {log}");
+        }
+    }
+
     if on("SANDBOX_INIT_X11") && on("WAYLAND_DISPLAY") {
         let start = util::env("SANDBOX_INIT_X11_DISPLAY").and_then(|s| s.parse().ok()).unwrap_or(0);
         let n = free_display(start, &|n| util::exists(&format!("/tmp/.X11-unix/X{n}")) || util::exists(&format!("/tmp/.X{n}-lock")));
@@ -200,7 +242,7 @@ pub fn main(args: &[String]) -> ! {
         }
     }
 
-    for v in ["SANDBOX_INIT_DBUS", "SANDBOX_INIT_NOTIFY", "SANDBOX_INIT_COLOR_SCHEME", "SANDBOX_INIT_X11", "SANDBOX_INIT_X11_DISPLAY"] {
+    for v in ["SANDBOX_INIT_DBUS", "SANDBOX_INIT_NOTIFY", "SANDBOX_INIT_COLOR_SCHEME", "SANDBOX_INIT_WAYPIPE", "SANDBOX_INIT_X11", "SANDBOX_INIT_X11_DISPLAY"] {
         // SAFETY: this process has one thread.
         unsafe { std::env::remove_var(v) };
     }
@@ -234,6 +276,14 @@ pub fn main(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_waypipe_server_stays_with_the_sandbox() {
+        assert_eq!(
+            waypipe_server_args("/run/user/1/waypipe.sock", "/run/user/1/wayland-0", "/s/bin/sandbox").join(" "),
+            "--no-gpu --compress none --socket /run/user/1/waypipe.sock --display /run/user/1/wayland-0 server -- /s/bin/sandbox __pause"
+        );
+    }
 
     #[test]
     fn the_service_file_of_the_notifications() {

@@ -104,25 +104,34 @@ let
   '';
 
   # The terminal of a sandbox. A sandbox with gui gets Ghostty in the sandbox.
-  # In a sandbox without gui (gVisor: no Wayland client can draw in it),
-  # Ghostty runs on the host and only its shell is in the sandbox. That
-  # Ghostty runs in the slice of the sandbox, so kwm shows the label of the
-  # sandbox on the window. It has the Ghostty configuration and the GTK theme
-  # of the sandbox. The run has no terminal: --notify shows its error.
+  # In a sandbox without gui (no Wayland socket), and in gVisor, Ghostty runs
+  # on the host and only its shell is in the sandbox. gVisor has no
+  # pidfd_open (ENOSYS): Ghostty cannot watch its shell there, and it stops
+  # the shell and closes the window at once. That Ghostty runs in the slice
+  # of the sandbox, and `sandbox __window` gives it a Wayland socket with the
+  # security context of the sandbox: the two sources of kwm agree, and kwm
+  # shows the label of the sandbox on the window (not "!!!"). The shell gets
+  # the Wayland socket of the session again: `sandbox run` makes the
+  # security context of the sandbox on it. It has the Ghostty configuration
+  # and the GTK theme of the sandbox. The run has no terminal: --notify shows
+  # its error.
   terminalOf =
     n: e:
-    if e.gui then
+    if e.gui && e.backend != "gvisor" then
       "exec ${sandbox} run --notify ${n} -- ${ghostty}"
     else
-      lib.concatStringsSep " " [
-        "exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet --collect"
-        "--slice=sandbox-${n}.slice --unit=sandbox-${n}-terminal-$$-$RANDOM"
-        "--description=${lib.escapeShellArg "sandbox ${n}: terminal"}"
-        "-- env GTK_THEME=${e.gtkTheme}"
-        "${ghostty} --config-default-files=false"
-        "--config-file=${e.files.".config/ghostty/config".source}"
-        "-e ${sandbox} run ${n}"
-      ];
+      lib.concatStringsSep " " (
+        [
+          "exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet --collect"
+          "--slice=sandbox-${n}.slice --unit=sandbox-${n}-terminal-$$-$RANDOM"
+          "--description=${lib.escapeShellArg "sandbox ${n}: terminal"}"
+          "-- ${sandbox} __window ${n} env GTK_THEME=${e.gtkTheme}"
+          "${ghostty} --config-default-files=false"
+          "--config-file=${e.files.".config/ghostty/config".source}"
+          "-e env WAYLAND_DISPLAY=\"$WAYLAND_DISPLAY\" ${sandbox} run ${n}"
+        ]
+        ++ lib.optional (cfg.shell != null) "-- ${lib.escapeShellArg cfg.shell}"
+      );
 
   # Super+Return: select the sandbox, and then start Ghostty for it.
   terminal = pkgs.writeShellScriptBin "mzde-sandbox-terminal" ''
@@ -351,6 +360,18 @@ in
           theme in its color.
         '';
       };
+    };
+
+    shell = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "zsh";
+      description = ''
+        The shell of the terminal of a sandbox in gVisor or without gui
+        (Super+Return): a Ghostty on the host runs
+        `sandbox run NAME -- <shell>`. null: the $SHELL of the session. A
+        Ghostty in the sandbox starts the `command` of its configuration.
+      '';
     };
 
     drun = lib.mkOption {

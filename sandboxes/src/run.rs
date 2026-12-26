@@ -36,6 +36,7 @@ use crate::plan::{self, Mode, MountType, Plan, Request};
 use crate::process::{self, catch_signals, take_signals};
 use crate::pty::{self, Pty};
 use crate::systemd;
+use crate::tools;
 use crate::util::{self, Result};
 use crate::wayland;
 use crate::{die, warn};
@@ -159,6 +160,62 @@ fn wayland_context(gui: bool, name: &str, path: &str) -> Option<(wayland::Contex
     }
 }
 
+/// The Wayland socket that the plan gives to the sandbox: the socket of the
+/// security context `wayland`, or for a backend of `plan::waypipe` the
+/// socket `path` of a waypipe client on that socket. The client is a
+/// process on the host, in the cgroup of the sandbox, so the window manager
+/// sees the sandbox. None, with a warning, if the client does not start.
+fn wayland_socket(config: &Config, e: &Env, wayland: Option<&(wayland::Context, String)>, path: &str) -> (Option<String>, Option<libc::pid_t>) {
+    let Some((_, wl)) = wayland else { return (None, None) };
+    let gvisor = config.backend_for(e, util::env("SANDBOX_BACKEND").filter(|s| !s.is_empty())).is_ok_and(|b| plan::waypipe(&b.0));
+    if !gvisor {
+        return (Some(wl.clone()), None);
+    }
+    let _ = fs::remove_file(path);
+    let mut started = Command::new(tools::waypipe());
+    started
+        .args(waypipe_client_args(path))
+        .env("WAYLAND_DISPLAY", wl)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    // The client stops with this process, also when it stops on an error.
+    // SAFETY: die_with_parent only calls prctl.
+    let started = unsafe {
+        started.pre_exec(|| {
+            process::die_with_parent();
+            Ok(())
+        })
+    }
+    .spawn();
+    let mut child = match started {
+        Ok(c) => c,
+        Err(err) => {
+            warn!("waypipe: {err}; the sandbox gets no Wayland socket");
+            return (None, None);
+        }
+    };
+    for _ in 0..100 {
+        if util::is_socket(path) || child.try_wait().is_ok_and(|s| s.is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let child = child.id() as libc::pid_t;
+    if !util::is_socket(path) {
+        process::kill(child, libc::SIGTERM);
+        warn!("waypipe did not make {path}; the sandbox gets no Wayland socket");
+        return (None, None);
+    }
+    (Some(path.to_string()), Some(child))
+}
+
+/// The arguments of the waypipe client of `wayland_socket`: it makes the
+/// socket `path`, and connects to WAYLAND_DISPLAY for each client of the
+/// waypipe server in the sandbox (refer to init.rs).
+fn waypipe_client_args(path: &str) -> [&str; 6] {
+    ["--no-gpu", "--compress", "none", "--socket", path, "client"]
+}
+
 /// The host side of the notifications of the sandbox (notify_host.rs): a
 /// listening socket at `path`, on fd 0 of `sandbox __notify_host`. None
 /// without a private bus or with `notifications = false`; None with a
@@ -213,6 +270,39 @@ fn color_scheme_helper(e: &Env, name: &str, path: &str) -> Option<(libc::pid_t, 
     }
 }
 
+/// `sandbox __window NAME CMD...`: run CMD on the host with the Wayland
+/// socket of a security context of the sandbox NAME. The caller starts it
+/// in the slice of NAME: an example is the terminal of a sandbox in gVisor
+/// or without gui, a Ghostty on the host with its shell in the sandbox.
+/// The cgroup and the security context of the window then tell the same
+/// sandbox, and kwm shows its name, not "!!!". The socket stays while CMD
+/// runs. Without a security context, CMD gets the socket of the compositor,
+/// with a warning.
+pub fn cmd_window(args: &[String]) -> ! {
+    if args.len() < 2 {
+        die!("usage: sandbox __window NAME CMD...");
+    }
+    let name = &args[0];
+    let config = Config::load().unwrap_or_else(|e| die!("{e}"));
+    config.env(name).unwrap_or_else(|e| die!("{e}"));
+    let dir = mktemp_dir(&format!("{}/sandbox-{name}-window", util::files_dir())).unwrap_or_else(|e| die!("{e}"));
+    let wayland = wayland_context(true, name, &format!("{dir}/wayland-0"));
+    let mut cmd = Command::new(&args[1]);
+    cmd.args(&args[2..]);
+    if let Some((_, path)) = &wayland {
+        cmd.env("WAYLAND_DISPLAY", path);
+    }
+    let rc = match cmd.spawn() {
+        Ok(child) => process::wait_forwarding(child.id() as libc::pid_t),
+        Err(err) => {
+            warn!("{}: {err}", args[1]);
+            127
+        }
+    };
+    let _ = fs::remove_dir_all(&dir);
+    std::process::exit(rc)
+}
+
 pub fn cmd_container(args: &[String]) -> ! {
     if args.len() != 1 {
         die!("usage: sandbox __container NAME");
@@ -235,6 +325,8 @@ pub fn cmd_container(args: &[String]) -> ! {
     let state = format!("{dir}/backend");
     // The Wayland socket of the container: it stays while this process runs.
     let wayland = wayland_context(e.gui, name, &format!("{dir}/wayland-0"));
+    // gVisor: the waypipe client stops with the container.
+    let (wl_socket, waypipe) = wayland_socket(&config, e, wayland.as_ref(), &format!("{dir}/waypipe.sock"));
     // The notifications of the sandbox: the helper stops with the container.
     let notify_helper = notify_helper(e, name, &format!("{dir}/notify"));
     // The color scheme of the host: the helper stops with the container.
@@ -244,7 +336,7 @@ pub fn cmd_container(args: &[String]) -> ! {
         name,
         mode: Mode::Container,
         resolv: format!("{dir}/resolv.conf"),
-        wayland: wayland.as_ref().map(|w| w.1.clone()),
+        wayland: wl_socket,
         notify: notify_helper.as_ref().map(|h| h.1.clone()),
         color_scheme: color_helper.as_ref().map(|h| h.1.clone()),
         state: state.clone(),
@@ -280,7 +372,7 @@ pub fn cmd_container(args: &[String]) -> ! {
         pids.push(child.id() as libc::pid_t);
     }
     let stop = |pids: &[libc::pid_t], dir: &str| {
-        for &p in pids.iter().chain(notify_helper.as_ref().map(|h| &h.0)).chain(color_helper.as_ref().map(|h| &h.0)) {
+        for &p in pids.iter().chain(notify_helper.as_ref().map(|h| &h.0)).chain(color_helper.as_ref().map(|h| &h.0)).chain(waypipe.as_ref()) {
             process::kill(p, libc::SIGTERM);
         }
         let _ = fs::remove_dir_all(dir);
@@ -340,6 +432,10 @@ pub fn cmd_container(args: &[String]) -> ! {
             // notification.
             Some((p, status)) if notify_helper.as_ref().is_some_and(|h| h.0 == p) => {
                 warn!("the notifications of {name} stopped (exit code {})", process::code_raw(status));
+            }
+            // The container stays; its programs cannot connect to Wayland.
+            Some((p, status)) if waypipe == Some(p) => {
+                warn!("waypipe of {name} stopped (exit code {})", process::code_raw(status));
             }
             // The container stays with the color scheme that it has now.
             Some((p, status)) if color_helper.as_ref().is_some_and(|h| h.0 == p) => {
@@ -581,6 +677,8 @@ pub fn cmd_run(args: &[String]) -> ! {
     // A run without a scope makes the Wayland socket of its container. It
     // stays while this process runs.
     let wayland = if scoped { None } else { wayland_context(e.gui, &name, &format!("{tmp}/wayland-0")) };
+    // gVisor: the waypipe client stops with this process.
+    let (wl_socket, _) = wayland_socket(&config, e, wayland.as_ref(), &format!("{tmp}/waypipe.sock"));
     let req = if scoped {
         if !util::exists(&format!("{cdir}/ready")) {
             let _ = fs::remove_dir_all(&tmp);
@@ -591,8 +689,9 @@ pub fn cmd_run(args: &[String]) -> ! {
             name: &name,
             mode: Mode::Join,
             resolv: format!("{cdir}/resolv.conf"),
-            // The socket of the container (cmd_container).
-            wayland: Some(format!("{cdir}/wayland-0")).filter(|p| util::is_socket(p)),
+            // The socket of the container (cmd_container): of waypipe for
+            // gVisor, else of the security context.
+            wayland: [format!("{cdir}/waypipe.sock"), format!("{cdir}/wayland-0")].into_iter().find(|p| util::is_socket(p)),
             notify: Some(format!("{cdir}/notify")).filter(|p| util::is_socket(p)),
             color_scheme: Some(format!("{cdir}/color-scheme")).filter(|p| std::path::Path::new(p).is_dir()),
             state: format!("{cdir}/backend"),
@@ -605,7 +704,7 @@ pub fn cmd_run(args: &[String]) -> ! {
             name: &name,
             mode: Mode::Run,
             resolv: format!("{tmp}/resolv.conf"),
-            wayland: wayland.as_ref().map(|w| w.1.clone()),
+            wayland: wl_socket,
             // A run without a container has no notifications and no color
             // scheme of the host.
             notify: None,

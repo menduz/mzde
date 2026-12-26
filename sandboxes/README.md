@@ -169,7 +169,8 @@ sandbox@NAME.service: the container of NAME, for all runs   (in sandbox-NAME.sli
      ├─ bwrap:  bubblewrap, the kernel of the host
      ├─ gvisor: runsc, an OCI bundle, the kernel of gVisor
      └─ sandbox-init: the X server (xwayland-satellite) and the session bus
-         of the sandbox; it stays until the container stops
+         of the sandbox (with gVisor, also the waypipe server); it stays
+         until the container stops
 ```
 
 The frontend does all the work that does not change with the backend: it
@@ -318,7 +319,7 @@ Each sandbox in `programs.sandboxes.environments.<name>`:
 | `x11`                    | `private` | `private`: an X server for the sandbox (xwayland-satellite); `host`: the X sockets of the host (no isolation); `none` |
 | `audio`                  | `false`   | PipeWire, PulseAudio, `/dev/snd` |
 | `dbus`                   | `private` | `private`: a session bus for the sandbox; `host`: the session bus of the host (no isolation); `none` |
-| `notifications`          | `true`    | with a private bus: the notifications go to the notification server of the host, with the name and the color of the sandbox |
+| `notifications`          | `true`    | with a private bus: the notifications go to the notification server of the host, with `NAME: ` before the app name; kwm shows the sandbox from the cgroup |
 | `followColorScheme`      | `false`   | with a private bus: the color scheme of the host (settings portal) goes to the GSettings of the sandbox, also while it runs; nothing goes back |
 | `libvirt`                | `false`   | the libvirt sockets |
 | `nix`                    | `false`   | the store of the host through the Nix daemon, as an untrusted client (`nix-daemon --force-untrusted --process-ops`), and `~/.cache/nix` of the host, writable (the sandbox can write the eval cache of the host) |
@@ -461,7 +462,23 @@ package must have `meta.mainProgram`), then use `backend = "<name>";`.
 | Backend  | Isolation                       | Limits |
 | -------- | ------------------------------- | ------ |
 | `bwrap`  | Linux namespaces                | the program uses the kernel of the host |
-| `gvisor` | a kernel in user space (runsc)  | no Wayland or X11 client can draw: gVisor cannot give its memory files (the window buffers) to the compositor, so use `gui = false` and a terminal on the host; no `/dev/dri`, `/dev/snd`, `/dev/kvm`; NVIDIA through `--nvproxy` (`SANDBOX_RUNSC_NVPROXY=1`); the program is uid 0 in gVisor (rootless runsc maps it to the user on the host) |
+| `gvisor` | a kernel in user space (runsc)  | the Wayland and X11 clients connect through waypipe (below): no GPU buffers (DMA-BUF), the window buffers go as copies; no `/dev/dri`, `/dev/snd`, `/dev/kvm`; NVIDIA through `--nvproxy` (`SANDBOX_RUNSC_NVPROXY=1`); the program is uid 0 in gVisor (rootless runsc maps it to the user on the host) |
+
+A program in gVisor cannot give its buffers to the compositor: a memory
+file (memfd) of gVisor is not a file of the host. Thus with gVisor the
+sandbox does not get the socket of the security context. The frontend starts
+`waypipe client` on the host, connected to that socket, and the sandbox gets
+the socket of that client (`$XDG_RUNTIME_DIR/waypipe.sock`). sandbox-init
+starts `waypipe server` (`SANDBOX_INIT_WAYPIPE`), which makes `wayland-0` in
+the sandbox, before xwayland-satellite. For each client of `wayland-0`,
+waypipe copies the Wayland messages and the changes of the buffers on one
+stream, without file descriptors. Both ends use `--no-gpu` (gVisor has no
+`/dev/dri`) and no compression. gVisor has no GPU, and the NVIDIA EGL
+vendor of glvnd crashes without `/dev/nvidia*` (Xwayland stops with a
+segmentation fault), so the sandbox gets `__EGL_VENDOR_LIBRARY_FILENAMES`
+with only the vendor file of Mesa: OpenGL draws on the processor (llvmpipe). The waypipe client is a process of the
+container (or of the run without a scope), in its cgroup, and stops with
+it. `plan::waypipe` selects the backends that use waypipe.
 
 `exec` of bwrap enters the namespaces and the root of the container in one
 process: it checks the process of `.state/pid` with a pidfd and its start
@@ -536,8 +553,9 @@ cgroup of the client PID:
 2. else the host, with `.host.color` of `/etc/sandboxes/config.json`.
 
 The window manager does not read the environment: a program can change its
-own environment, but not its cgroup. With gVisor, the Wayland client is the
-Sentry of runsc, so only the cgroup is correct. Thus a run without a scope
+own environment, but not its cgroup. With gVisor, the Wayland client of the
+compositor is the waypipe client of the container, so only the cgroup is
+correct. Thus a run without a scope
 (`SANDBOX_NO_SCOPE=1`) is on the host for the window manager. `SANDBOX_NAME`
 and `SANDBOX_COLOR` are only for the programs in the sandbox, for example a
 shell prompt. The kwm fork of menduz and `netgraph.sh` do this.
@@ -570,8 +588,9 @@ sandbox).
   test: the network modes, the SOCKS proxy and the privacy filter, the home
   directories, the commands, the label, the scopes, the containers (shared
   runs, refused and stale configurations, concurrent starts, a container
-  that stops), the signals, an external backend, OpenSnitch, and the menu,
-  with both backends.
+  that stops), the signals, an external backend, OpenSnitch, the menu, and
+  a window of gVisor through waypipe in headless river and kwm, with both
+  backends.
 
 ## Limits of this prototype
 
@@ -615,6 +634,10 @@ sandbox).
 - A program that a run of gVisor starts in the background is in gVisor,
   not in the scope of the run: it does not keep the container, and it stops
   when the container stops after the last run.
+- gVisor has no `pidfd_open` (ENOSYS). Ghostty (libxev) watches its shell
+  with a pidfd: in gVisor it stops the shell and closes its window at once.
+  Thus the terminal of a gVisor sandbox (Super+Return) is a Ghostty on the
+  host with its shell in the sandbox, also with `gui`.
 - Resource limits apply to the whole sandbox (`sliceConfig`), not to one run.
 - The runs of a sandbox share the network namespace: they can connect to
   each other on 127.0.0.1.

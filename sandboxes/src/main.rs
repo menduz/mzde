@@ -82,7 +82,7 @@ fn main() {
     // sandbox, and __cwd-only: the helper of `run --cwd-only` in a sandbox.
     match cmd {
         "run" | "host" | "stop" => cli::refuse_in_sandbox(&format!("sandbox {cmd}"), true),
-        "__container" | "__container_ns" | "__netns" => cli::refuse_in_sandbox(&format!("sandbox {cmd}"), false),
+        "__container" | "__container_ns" | "__netns" | "__window" => cli::refuse_in_sandbox(&format!("sandbox {cmd}"), false),
         _ => {}
     }
     match cmd {
@@ -100,6 +100,7 @@ fn main() {
         "backends" => cli::cmd_backends(),
         "" | "-h" | "--help" | "help" => print!("{}", cli::USAGE),
         "__container" => run::cmd_container(rest),
+        "__window" => run::cmd_window(rest),
         "__container_ns" => net::cmd_container_ns(rest.first().map(String::as_str).unwrap_or_else(|| die!("usage: sandbox __container_ns DIR"))),
         "__netns" => net::cmd_netns(rest.first().map(String::as_str).unwrap_or_else(|| die!("usage: sandbox __netns DIR"))),
         "__command" => command::main(rest),
@@ -111,6 +112,12 @@ fn main() {
         "__color_scheme_host" => color_scheme::host_main(rest),
         "__color_scheme" => color_scheme::main(rest),
         "__plan" => cmd_plan(rest),
+        // The command of the waypipe server of sandbox-init: it stops only
+        // with the sandbox.
+        "__pause" => loop {
+            // SAFETY: pause has no arguments.
+            unsafe { libc::pause() };
+        },
         _ => {
             eprint!("{}", cli::USAGE);
             std::process::exit(2);

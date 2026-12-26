@@ -30,53 +30,130 @@ let
     touch written
     echo "$SANDBOX_NAME:$PWD:$(ls ~/work | xargs):$(hostname):$(cat ~/notes 2>/dev/null)"
   '';
+  # A Wayland client: one window in #2040ff, with a buffer of wl_shm (a
+  # memfd), until it stops. It prints "drawn" after its first buffer.
+  blueWindow =
+    pkgs.writers.writePython3Bin "blue-window"
+      {
+        libraries = [ pkgs.python3Packages.pywayland ];
+      }
+      ''
+        import mmap
+        import os
+
+        from pywayland.client import Display
+        from pywayland.protocol.wayland import WlCompositor, WlShm
+        from pywayland.protocol.xdg_shell import XdgWmBase
+
+        display = Display()
+        display.connect()
+        g = {}
+
+
+        def on_global(registry, id_, interface, version):
+            if interface == "wl_compositor":
+                g["compositor"] = registry.bind(id_, WlCompositor, 4)
+            elif interface == "wl_shm":
+                g["shm"] = registry.bind(id_, WlShm, 1)
+            elif interface == "xdg_wm_base":
+                g["wm_base"] = registry.bind(id_, XdgWmBase, 1)
+
+
+        registry = display.get_registry()
+        registry.dispatcher["global"] = on_global
+        display.roundtrip()
+        g["wm_base"].dispatcher["ping"] = lambda base, serial: base.pong(serial)
+        surface = g["compositor"].create_surface()
+        xdg_surface = g["wm_base"].get_xdg_surface(surface)
+        toplevel = xdg_surface.get_toplevel()
+        toplevel.set_app_id("blue-window")
+        toplevel.set_title("blue-window")
+        size = {"width": 0, "height": 0}
+        buffers = []
+
+
+        def on_toplevel_configure(toplevel, width, height, states):
+            size.update(width=width, height=height)
+
+
+        def on_configure(xdg_surface, serial):
+            xdg_surface.ack_configure(serial)
+            width, height = size["width"] or 400, size["height"] or 300
+            length = width * height * 4
+            fd = os.memfd_create("blue-window")
+            os.ftruncate(fd, length)
+            data = mmap.mmap(fd, length)
+            # argb8888 in little endian: blue, green, red, alpha.
+            data.write(b"\xff\x40\x20\xff" * (width * height))
+            pool = g["shm"].create_pool(fd, length)
+            buffer = pool.create_buffer(
+                0, width, height, width * 4, WlShm.format.argb8888.value
+            )
+            pool.destroy()
+            os.close(fd)
+            buffers.append((buffer, data))
+            surface.attach(buffer, 0, 0)
+            surface.damage(0, 0, width, height)
+            surface.commit()
+            print(f"drawn {width}x{height}", flush=True)
+
+
+        toplevel.dispatcher["configure"] = on_toplevel_configure
+        xdg_surface.dispatcher["configure"] = on_configure
+        surface.commit()
+        while display.dispatch(block=True) != -1:
+            pass
+      '';
   # A notification server on the session bus of the host: it writes each
   # Notify as one line of JSON to the file of its argument.
-  fakeNotifications = pkgs.writers.writePython3Bin "fake-notifications" {
-    libraries = [ pkgs.python3Packages.dbus-next ];
-    # The annotations of dbus-next are D-Bus types, not Python names.
-    doCheck = false;
-  } ''
-    import asyncio
-    import json
-    import sys
+  fakeNotifications =
+    pkgs.writers.writePython3Bin "fake-notifications"
+      {
+        libraries = [ pkgs.python3Packages.dbus-next ];
+        # The annotations of dbus-next are D-Bus types, not Python names.
+        doCheck = false;
+      }
+      ''
+        import asyncio
+        import json
+        import sys
 
-    from dbus_next.aio import MessageBus
-    from dbus_next.service import ServiceInterface, method
-
-
-    class Notifications(ServiceInterface):
-        def __init__(self):
-            super().__init__("org.freedesktop.Notifications")
-            self.last = 40
-
-        @method()
-        def Notify(self, app: "s", replaces: "u", icon: "s", summary: "s",
-                   body: "s", actions: "as", hints: "a{sv}",
-                   timeout: "i") -> "u":
-            self.last += 1
-            h = {k: v.value if isinstance(v.value, (str, int)) else "?"
-                 for k, v in hints.items()}
-            with open(sys.argv[1], "a") as f:
-                f.write(json.dumps({"app": app, "replaces": replaces,
-                                    "icon": icon, "summary": summary,
-                                    "body": body, "hints": h}) + "\n")
-            return self.last
-
-        @method()
-        def CloseNotification(self, id: "u"):
-            pass
+        from dbus_next.aio import MessageBus
+        from dbus_next.service import ServiceInterface, method
 
 
-    async def main():
-        bus = await MessageBus().connect()
-        bus.export("/org/freedesktop/Notifications", Notifications())
-        await bus.request_name("org.freedesktop.Notifications")
-        await asyncio.get_running_loop().create_future()
+        class Notifications(ServiceInterface):
+            def __init__(self):
+                super().__init__("org.freedesktop.Notifications")
+                self.last = 40
+
+            @method()
+            def Notify(self, app: "s", replaces: "u", icon: "s", summary: "s",
+                       body: "s", actions: "as", hints: "a{sv}",
+                       timeout: "i") -> "u":
+                self.last += 1
+                h = {k: v.value if isinstance(v.value, (str, int)) else "?"
+                     for k, v in hints.items()}
+                with open(sys.argv[1], "a") as f:
+                    f.write(json.dumps({"app": app, "replaces": replaces,
+                                        "icon": icon, "summary": summary,
+                                        "body": body, "hints": h}) + "\n")
+                return self.last
+
+            @method()
+            def CloseNotification(self, id: "u"):
+                pass
 
 
-    asyncio.run(main())
-  '';
+        async def main():
+            bus = await MessageBus().connect()
+            bus.export("/org/freedesktop/Notifications", Notifications())
+            await bus.request_name("org.freedesktop.Notifications")
+            await asyncio.get_running_loop().create_future()
+
+
+        asyncio.run(main())
+      '';
   # The pixels of a color in the column of the notifications of kwm (the
   # right 424 pixels of the output, below the bar): their number.
   countPixels = pkgs.writeText "count-pixels.py" ''
@@ -102,52 +179,55 @@ let
   '';
   # The settings portal of the host: color-scheme is the number in the file
   # of its argument. After a change of the file, it sends SettingChanged.
-  fakePortal = pkgs.writers.writePython3Bin "fake-portal" {
-    libraries = [ pkgs.python3Packages.dbus-next ];
-    doCheck = false;
-  } ''
-    import asyncio
-    import sys
+  fakePortal =
+    pkgs.writers.writePython3Bin "fake-portal"
+      {
+        libraries = [ pkgs.python3Packages.dbus-next ];
+        doCheck = false;
+      }
+      ''
+        import asyncio
+        import sys
 
-    from dbus_next import Variant
-    from dbus_next.aio import MessageBus
-    from dbus_next.service import ServiceInterface, method, signal
-
-
-    def scheme():
-        with open(sys.argv[1]) as f:
-            return int(f.read())
+        from dbus_next import Variant
+        from dbus_next.aio import MessageBus
+        from dbus_next.service import ServiceInterface, method, signal
 
 
-    class Settings(ServiceInterface):
-        def __init__(self):
-            super().__init__("org.freedesktop.portal.Settings")
-
-        @method()
-        def ReadOne(self, namespace: "s", key: "s") -> "v":
-            return Variant("u", scheme())
-
-        @signal()
-        def SettingChanged(self) -> "ssv":
-            return ["org.freedesktop.appearance", "color-scheme",
-                    Variant("u", scheme())]
+        def scheme():
+            with open(sys.argv[1]) as f:
+                return int(f.read())
 
 
-    async def main():
-        bus = await MessageBus().connect()
-        settings = Settings()
-        bus.export("/org/freedesktop/portal/desktop", settings)
-        await bus.request_name("org.freedesktop.portal.Desktop")
-        last = scheme()
-        while True:
-            await asyncio.sleep(0.2)
-            if scheme() != last:
-                last = scheme()
-                settings.SettingChanged()
+        class Settings(ServiceInterface):
+            def __init__(self):
+                super().__init__("org.freedesktop.portal.Settings")
+
+            @method()
+            def ReadOne(self, namespace: "s", key: "s") -> "v":
+                return Variant("u", scheme())
+
+            @signal()
+            def SettingChanged(self) -> "ssv":
+                return ["org.freedesktop.appearance", "color-scheme",
+                        Variant("u", scheme())]
 
 
-    asyncio.run(main())
-  '';
+        async def main():
+            bus = await MessageBus().connect()
+            settings = Settings()
+            bus.export("/org/freedesktop/portal/desktop", settings)
+            await bus.request_name("org.freedesktop.portal.Desktop")
+            last = scheme()
+            while True:
+                await asyncio.sleep(0.2)
+                if scheme() != last:
+                    last = scheme()
+                    settings.SettingChanged()
+
+
+        asyncio.run(main())
+      '';
 in
 {
   name = "sandboxes";
@@ -186,6 +266,7 @@ in
       }
     ];
     environment.systemPackages = [
+      blueWindow
       fakeNotifications
       fakePortal
       (pkgs.python3.withPackages (ps: [ ps.pillow ]))
@@ -744,6 +825,68 @@ in
             assert sandboxed["appname"]["data"] == "net: notify-send", sandboxed
             # A program in the sandbox cannot read the history.
             out = sc("net", "busctl --user call io.github.menduz.kwm /io/github/menduz/kwm/Notifications io.github.menduz.kwm.Notifications History 2>&1", ok=False)
+            client.succeed("pkill -u alice -x river")
+
+    with subtest("Wayland in gVisor"):
+        # A client in gVisor cannot give a memfd to the compositor: its
+        # buffers go through waypipe. The waypipe client on the host is in
+        # the cgroup of the sandbox, thus kwm shows the sandbox (#800080
+        # for gnet), not the red warning.
+        if ${if kwm != null then "True" else "False"}:
+            client.succeed(run + "sandbox stop gnet'")
+            client.succeed(run + "WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 river -no-xwayland -c \"kwm -log-level debug\" >/tmp/river-gvisor.log 2>&1 &'")
+            client.wait_until_succeeds("ls /run/user/1000 | grep -qE '^wayland-[0-9]+$'")
+            display = client.succeed("ls /run/user/1000 | grep -m1 -E '^wayland-[0-9]+$'").strip()
+            wl = run + f"WAYLAND_DISPLAY={display} "
+            # In the container: the waypipe server of sandbox-init.
+            client.succeed(wl + "sandbox run gnet -- blue-window >/tmp/gnet-window.log 2>&1 &'")
+            try:
+                client.wait_until_succeeds("grep -q drawn /tmp/gnet-window.log", timeout=60)
+            except Exception:
+                print(client.execute("cat /tmp/gnet-window.log; tail -40 /tmp/river-gvisor.log")[1])
+                print(client.execute(run + "journalctl --user -u sandbox@gnet --no-pager | tail -40'")[1])
+                raise
+            # The waypipe client of the container, on the host.
+            client.succeed("pgrep -u alice -x waypipe")
+            client.sleep(1)
+            client.succeed(wl + "grim /tmp/gvisor.png'")
+            client.copy_from_vm("/tmp/gvisor.png", "")
+            print(client.succeed("python3 ${topColors} /tmp/gvisor.png"))
+            blue = int(client.succeed("python3 ${countPixels} /tmp/gvisor.png 2040ff"))
+            purple = int(client.succeed("python3 ${countPixels} /tmp/gvisor.png 800080"))
+            red = int(client.succeed("python3 ${countPixels} /tmp/gvisor.png ff0000"))
+            if blue <= 10000:
+                print(client.execute("cat /tmp/gnet-window.log; grep -v 'render\\|frame' /tmp/river-gvisor.log | tail -60")[1])
+            assert blue > 10000, f"the window of gnet: {blue} pixels"
+            assert purple > 100, f"the sandbox of the window: {purple} pixels"
+            assert red == 0, f"the warning of kwm: {red} pixels"
+            # The X server of the container connects to the socket of the
+            # waypipe server.
+            sc("gnet", "test -n \\$DISPLAY")
+            client.succeed(run + "sandbox stop gnet'")
+            client.wait_until_fails("pgrep -u alice -x waypipe")
+            # A program on the host in the slice of gnet (the terminal of a
+            # sandbox in gVisor): `sandbox __window` gives it the security
+            # context of gnet, so kwm shows the sandbox, not the warning.
+            client.succeed(wl + "systemd-run --user --scope --quiet --slice=sandbox-gnet.slice -- sandbox __window gnet blue-window >/tmp/gnet-host.log 2>&1 &'")
+            client.wait_until_succeeds("grep -q drawn /tmp/gnet-host.log", timeout=60)
+            client.sleep(1)
+            client.succeed(wl + "grim /tmp/gvisor-host.png'")
+            client.copy_from_vm("/tmp/gvisor-host.png", "")
+            purple = int(client.succeed("python3 ${countPixels} /tmp/gvisor-host.png 800080"))
+            red = int(client.succeed("python3 ${countPixels} /tmp/gvisor-host.png ff0000"))
+            assert purple > 100, f"the sandbox of the host window: {purple} pixels"
+            assert red == 0, f"the warning of kwm on the host window: {red} pixels"
+            client.succeed("pkill -u alice -f 'sandbox __window gnet'")
+            client.wait_until_fails("pgrep -u alice -f blue-window")
+            # A run without a scope has a waypipe client of its own. It
+            # stops with the run.
+            client.succeed(f"su - alice -c 'SANDBOX_NO_SCOPE=1 XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={display} sandbox run gnet -- blue-window >/tmp/gnet-run.log 2>&1 &'")
+            client.wait_until_succeeds("grep -q drawn /tmp/gnet-run.log", timeout=60)
+            client.succeed("pgrep -u alice -x waypipe")
+            front = client.succeed("pgrep -u alice -f 'sandbox run gnet -- blue-window'").split()[0]
+            client.succeed(f"kill -TERM {front}")
+            client.wait_until_fails("pgrep -u alice -x waypipe")
             client.succeed("pkill -u alice -x river")
 
     with subtest("color scheme of the host"):

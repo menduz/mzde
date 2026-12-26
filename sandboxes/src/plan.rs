@@ -80,8 +80,10 @@ pub struct Request<'a> {
     /// The resolv.conf of a private network.
     pub resolv: String,
     /// The Wayland socket of the sandbox: the socket of its security
-    /// context (wayland.rs), not the socket of the compositor. None: the
-    /// caller could not make it, and the sandbox gets no Wayland socket.
+    /// context (wayland.rs), not the socket of the compositor; for gVisor,
+    /// the socket of the waypipe client on that socket (refer to
+    /// `waypipe`). None: the caller could not make it, and the sandbox gets
+    /// no Wayland socket.
     pub wayland: Option<String>,
     /// The socket of the notifications of the host (notify_host.rs). None:
     /// the notifications of the sandbox give an error.
@@ -159,6 +161,17 @@ impl Builder<'_> {
         self.env.insert(k.into(), v.into());
     }
 }
+
+/// Whether the Wayland clients of the backend `backend` connect through
+/// waypipe: the clients of gVisor cannot give their buffers to the
+/// compositor.
+pub fn waypipe(backend: &str) -> bool {
+    backend == "gvisor"
+}
+
+/// The EGL vendor file of Mesa (glvnd): on NixOS, and on other systems.
+const MESA_EGL_VENDORS: [&str; 2] =
+    ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json", "/usr/share/glvnd/egl_vendor.d/50_mesa.json"];
 
 /// Make the plan of the sandbox `req.name`.
 pub fn build(req: &Request) -> Result<Built> {
@@ -286,6 +299,28 @@ pub fn build_on(req: &Request, host: &dyn Host) -> Result<Built> {
         // of the host). The caller makes the socket of the security context
         // before the plan (wayland.rs).
         match &req.wayland {
+            // A client in gVisor cannot give its buffers to the compositor:
+            // a memfd of gVisor is not a file of the host. waypipe copies
+            // the buffers. Its client on the host (run.rs) connects to the
+            // security context, and `req.wayland` is its socket. Its server
+            // in the sandbox (sandbox-init) makes wayland-0.
+            Some(wl) if waypipe(&backend.0) => {
+                let dst = format!("{run}/waypipe.sock");
+                b.mnt(MountType::Bind, wl, &dst, "rw");
+                if mode != Mode::Join {
+                    b.setenv("SANDBOX_INIT_WAYPIPE", &dst);
+                    init = true;
+                }
+                b.setenv("WAYLAND_DISPLAY", "wayland-0");
+                // gVisor has no GPU. glvnd tries the EGL vendors in their
+                // order, and the NVIDIA vendor (10_nvidia) does not fail
+                // without /dev/nvidia*: libnvidia-egl-gbm crashes Xwayland
+                // (a segmentation fault at 0x10). Thus only Mesa, which
+                // draws on the processor (llvmpipe) into wl_shm buffers.
+                if let Some(mesa) = MESA_EGL_VENDORS.iter().find(|p| host.exists(p)) {
+                    b.setenv("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+                }
+            }
             Some(wl) => {
                 b.mnt(MountType::Bind, wl, &format!("{run}/wayland-0"), "rw");
                 b.setenv("WAYLAND_DISPLAY", "wayland-0");

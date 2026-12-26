@@ -241,6 +241,42 @@ fn gui_mounts_the_socket_of_the_sandbox_as_wayland_0() {
 }
 
 #[test]
+fn gui_in_gvisor_gets_the_socket_of_waypipe() {
+    let mut h = Fake::new();
+    h.set("SANDBOX_BACKEND", "gvisor").file("/dev/dri").file("/sys");
+    let c = config(json!({"gui": true, "x11": "none", "dbus": "none"}));
+    // `wayland` is the socket of the waypipe client on the host. The
+    // waypipe server of sandbox-init makes wayland-0.
+    let b = build(&c, &h);
+    assert!(has(&b, "bind /T/wayland-0 /run/user/1000/waypipe.sock rw"), "{:?}", lines(&b));
+    assert!(target(&b, "/run/user/1000/wayland-0").is_none(), "{:?}", lines(&b));
+    assert_eq!(env(&b, "SANDBOX_INIT_WAYPIPE"), Some("/run/user/1000/waypipe.sock"));
+    assert_eq!(env(&b, "WAYLAND_DISPLAY"), Some("wayland-0"));
+    assert_eq!(b.plan.command, ["/i/sandbox-init", "cmd", "arg"]);
+    // No Mesa vendor file: glvnd selects the vendor.
+    assert_eq!(env(&b, "__EGL_VENDOR_LIBRARY_FILENAMES"), None);
+    // The container starts the server; a run in it uses that server.
+    let b = build_mode(&c, &h, Mode::Container).unwrap();
+    assert_eq!(env(&b, "SANDBOX_INIT_WAYPIPE"), Some("/run/user/1000/waypipe.sock"));
+    let b = build_mode(&c, &h, Mode::Join).unwrap();
+    assert_eq!(env(&b, "SANDBOX_INIT_WAYPIPE"), None);
+    assert_eq!(env(&b, "WAYLAND_DISPLAY"), Some("wayland-0"));
+    // Only the EGL vendor of Mesa: the NVIDIA vendor crashes without a GPU.
+    let mesa = "/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json";
+    h.file(mesa);
+    assert_eq!(env(&build(&c, &h), "__EGL_VENDOR_LIBRARY_FILENAMES"), Some(mesa));
+    // The env of the sandbox can replace it.
+    let own = config(json!({"gui": true, "x11": "none", "dbus": "none", "env": {"__EGL_VENDOR_LIBRARY_FILENAMES": "/x.json"}}));
+    assert_eq!(env(&build(&own, &h), "__EGL_VENDOR_LIBRARY_FILENAMES"), Some("/x.json"));
+    // bwrap gives the socket of the security context itself, and the GPU.
+    h.set("SANDBOX_BACKEND", "bwrap");
+    let b = build(&c, &h);
+    assert!(has(&b, "bind /T/wayland-0 /run/user/1000/wayland-0 rw"), "{:?}", lines(&b));
+    assert_eq!(env(&b, "SANDBOX_INIT_WAYPIPE"), None);
+    assert_eq!(env(&b, "__EGL_VENDOR_LIBRARY_FILENAMES"), None);
+}
+
+#[test]
 fn gui_without_a_security_context_gets_no_wayland_socket() {
     let mut h = Fake::new();
     // The compositor has a socket, but the caller could not make the socket

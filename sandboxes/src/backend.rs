@@ -335,7 +335,8 @@ fn bwrap_exec(p: &Plan) -> ! {
 /// small set of system calls goes to the kernel of the host. Limits: no
 /// /dev/dri, /dev/snd, /dev/kvm or /dev/fuse (the backend ignores device
 /// mounts); NVIDIA through nvproxy (SANDBOX_RUNSC_NVPROXY=1); its own /sys;
-/// the program is root in gVisor; no Wayland or X11 client can draw.
+/// the program is root in gVisor. The Wayland and X11 clients connect
+/// through waypipe (plan::waypipe): no DMA-BUF, the buffers go as copies.
 fn gvisor(mode: &str, p: &Plan) -> ! {
     let b = "gvisor";
     // Not util::runtime_dir: in the user namespace of a private network the
