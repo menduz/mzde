@@ -104,6 +104,9 @@ const REQUEST_INTROSPECTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DT
 pub struct Inhibit {
     pub handle: String,
     pub app: String,
+    /// The parent window of the request: "wayland:" and a handle of
+    /// xdg-foreign, or empty. kwm shows that window busy.
+    pub window: String,
     pub flags: u32,
     pub reason: String,
 }
@@ -111,7 +114,7 @@ pub struct Inhibit {
 /// The request of the arguments of Inhibit (ossua{sv}). None: not those
 /// types, or a handle outside the requests of the portal.
 pub fn inhibit_of(body: &[Value]) -> Option<Inhibit> {
-    let [Value::Path(handle), Value::Str(app), Value::Str(_window), Value::U32(flags), Value::Dict(Type::Str, Type::Variant, options)] = body else {
+    let [Value::Path(handle), Value::Str(app), Value::Str(window), Value::U32(flags), Value::Dict(Type::Str, Type::Variant, options)] = body else {
         return None;
     };
     if !handle.starts_with(REQUEST_PREFIX) {
@@ -125,7 +128,24 @@ pub fn inhibit_of(body: &[Value]) -> Option<Inhibit> {
             _ => None,
         })
         .unwrap_or_default();
-    Some(Inhibit { handle: handle.clone(), app: app.clone(), flags: *flags, reason: reason.to_string() })
+    Some(Inhibit { handle: handle.clone(), app: app.clone(), window: window.clone(), flags: *flags, reason: reason.to_string() })
+}
+
+/// The unique name of the caller of a request: the handle
+/// REQUEST_PREFIX/SENDER/TOKEN has SENDER with "_" for "." and without ":".
+pub fn caller_name(handle: &str) -> Option<String> {
+    let sender = handle.strip_prefix(REQUEST_PREFIX)?.split('/').next()?;
+    (!sender.is_empty()).then(|| format!(":{}", sender.replace('_', ".")))
+}
+
+/// The pid of the caller of the request `handle` on the private bus (in
+/// the pid namespace of the sandbox). None: not known.
+fn caller_pid(bus: &mut Conn, handle: &str) -> Option<u32> {
+    let name = caller_name(handle)?;
+    let r = bus
+        .call(Message::call(DBUS, "/org/freedesktop/DBus", DBUS, "GetConnectionUnixProcessID", vec![Value::str(&name)]))
+        .ok()?;
+    r.body.first()?.as_u32()
 }
 
 enum Kind {
@@ -245,7 +265,11 @@ impl Bridge {
                         return self.reply(&m, r);
                     }
                     let sender = m.sender.clone().unwrap_or_default();
-                    let msg = json!({"call": "inhibit", "handle": i.handle, "app": i.app, "flags": i.flags, "reason": i.reason});
+                    // A request without a parent window: the pid of the
+                    // caller in the sandbox, for the windows of its process
+                    // in kwm. The host finds it on the host.
+                    let pid = if i.window.starts_with("wayland:") { None } else { caller_pid(&mut self.bus, &i.handle) };
+                    let msg = json!({"call": "inhibit", "handle": i.handle, "app": i.app, "window": i.window, "pid": pid, "flags": i.flags, "reason": i.reason});
                     self.to_host(Some(m), Kind::Inhibit(i.handle, sender), msg)
                 }
             },
@@ -373,14 +397,14 @@ mod tests {
     use super::*;
 
     fn body(handle: &str, flags: u32, options: Vec<(Value, Value)>) -> Vec<Value> {
-        vec![Value::Path(handle.into()), Value::str("com.mitchellh.ghostty"), Value::str(""), Value::U32(flags), Value::Dict(Type::Str, Type::Variant, options)]
+        vec![Value::Path(handle.into()), Value::str("com.mitchellh.ghostty"), Value::str("wayland:abc"), Value::U32(flags), Value::Dict(Type::Str, Type::Variant, options)]
     }
 
     #[test]
     fn the_arguments_of_inhibit() {
         let handle = "/org/freedesktop/portal/desktop/request/1_23/gtk1";
         let i = inhibit_of(&body(handle, 4, vec![(Value::str("reason"), Value::Variant(Box::new(Value::str("A task runs"))))])).unwrap();
-        assert_eq!(i, Inhibit { handle: handle.into(), app: "com.mitchellh.ghostty".into(), flags: 4, reason: "A task runs".into() });
+        assert_eq!(i, Inhibit { handle: handle.into(), app: "com.mitchellh.ghostty".into(), window: "wayland:abc".into(), flags: 4, reason: "A task runs".into() });
         // No reason, and an option of another type.
         let i = inhibit_of(&body(handle, 8, vec![(Value::str("reason"), Value::Variant(Box::new(Value::U32(1))))])).unwrap();
         assert_eq!((i.flags, i.reason.as_str()), (8, ""));
@@ -391,5 +415,12 @@ mod tests {
         b[0] = Value::str(handle);
         assert!(inhibit_of(&b).is_none());
         assert!(inhibit_of(&body(handle, 4, vec![])[..4]).is_none());
+    }
+
+    #[test]
+    fn the_caller_of_a_request() {
+        assert_eq!(caller_name("/org/freedesktop/portal/desktop/request/1_23/gtk1").as_deref(), Some(":1.23"));
+        assert_eq!(caller_name("/org/freedesktop/portal/desktop/request/"), None);
+        assert_eq!(caller_name("/org/example/1_23/x"), None);
     }
 }

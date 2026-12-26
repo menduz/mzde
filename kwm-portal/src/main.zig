@@ -43,18 +43,26 @@ const Request = struct {
     object_slot: ?*c.sd_bus_slot = null,
     pending_slot: ?*c.sd_bus_slot = null,
     inhibitor: ?Io.File = null,
+    /// The parent window of the request ("wayland:" and an exported handle,
+    /// or empty), for the busy state of that window in kwm.
+    window: [:0]u8,
+    /// kwm got InhibitStart: destroy sends InhibitEnd.
+    told_kwm: bool = false,
 
-    fn create(backend: *Backend, handle: []const u8, owner: []const u8, invocation: ?*c.sd_bus_message) !*Request {
+    fn create(backend: *Backend, handle: []const u8, owner: []const u8, window: []const u8, invocation: ?*c.sd_bus_message) !*Request {
         const alloc = backend.allocator;
         const self = try alloc.create(Request);
         errdefer alloc.destroy(self);
         const owned_handle = try alloc.dupeZ(u8, handle);
         errdefer alloc.free(owned_handle);
         const owned_owner = try alloc.dupeZ(u8, owner);
+        errdefer alloc.free(owned_owner);
+        const owned_window = try alloc.dupeZ(u8, window);
         self.* = .{
             .backend = backend,
             .handle = owned_handle,
             .owner = owned_owner,
+            .window = owned_window,
             .invocation = c.sd_bus_message_ref(invocation),
         };
         return self;
@@ -67,8 +75,10 @@ const Request = struct {
         _ = c.sd_bus_slot_unref(self.object_slot);
         _ = c.sd_bus_message_unref(self.invocation);
         if (self.inhibitor) |file| file.close(self.backend.io);
+        if (self.told_kwm) tellKwm(self.backend, "InhibitEnd", self.handle, null);
         alloc.free(self.handle);
         alloc.free(self.owner);
+        alloc.free(self.window);
         alloc.destroy(self);
     }
 };
@@ -136,8 +146,57 @@ fn acquired(m: ?*c.sd_bus_message, data: ?*anyopaque, _: [*c]c.sd_bus_error) cal
     };
     const rc = c.sd_bus_reply_method_return(req.invocation, "");
     req.invocation = c.sd_bus_message_unref(req.invocation);
-    if (rc < 0) req.destroy();
+    if (rc < 0) {
+        req.destroy();
+        return 1;
+    }
+    // kwm shows the window of the request as busy while the lock holds.
+    tellKwm(req.backend, "InhibitStart", req.handle, req.window);
+    req.told_kwm = true;
     return 1;
+}
+
+/// The unique bus name of the caller of a request: the handle
+/// /org/freedesktop/portal/desktop/request/SENDER/TOKEN has SENDER with "_"
+/// for "." and without the ":" (the specification of the portals).
+fn callerName(handle: []const u8, buffer: []u8) ?[:0]const u8 {
+    const prefix = "/org/freedesktop/portal/desktop/request/";
+    if (!std.mem.startsWith(u8, handle, prefix)) return null;
+    const rest = handle[prefix.len..];
+    const end = std.mem.indexOfScalar(u8, rest, '/') orelse return null;
+    const sender = rest[0..end];
+    if (sender.len == 0 or sender.len + 2 > buffer.len) return null;
+    buffer[0] = ':';
+    for (sender, 1..) |ch, i| buffer[i] = if (ch == '_') '.' else ch;
+    buffer[sender.len + 1] = 0;
+    return buffer[0 .. sender.len + 1 :0];
+}
+
+/// "pid:" and the pid of the caller of the request `handle`, for kwm. null:
+/// the caller is not known on the bus.
+fn callerPid(backend: *Backend, handle: []const u8, buffer: []u8) ?[]const u8 {
+    const bus = backend.user_bus orelse return null;
+    var name_buffer: [256]u8 = undefined;
+    const caller = callerName(handle, &name_buffer) orelse return null;
+    var creds: ?*c.sd_bus_creds = null;
+    if (c.sd_bus_get_name_creds(bus, caller.ptr, c.SD_BUS_CREDS_PID, &creds) < 0) return null;
+    defer _ = c.sd_bus_creds_unref(creds);
+    var pid: c.pid_t = 0;
+    if (c.sd_bus_creds_get_pid(creds, &pid) < 0 or pid <= 0) return null;
+    return std.fmt.bufPrint(buffer, "pid:{d}", .{pid}) catch null;
+}
+
+/// Tell kwm (io.github.menduz.kwm, the method `method` of
+/// io.github.menduz.kwm.Windows) about a lock: kwm shows the window of the
+/// request busy (FEATURES.md AC6 of kwm). Without kwm the call fails, and
+/// nothing else changes: the reply is not read.
+fn tellKwm(backend: *Backend, method: [*:0]const u8, handle: [*:0]const u8, window: ?[*:0]const u8) void {
+    const bus = backend.user_bus orelse return;
+    const rc = if (window) |w|
+        c.sd_bus_call_method_async(bus, null, "io.github.menduz.kwm", "/io/github/menduz/kwm", "io.github.menduz.kwm.Windows", method, null, null, "ss", handle, w)
+    else
+        c.sd_bus_call_method_async(bus, null, "io.github.menduz.kwm", "/io/github/menduz/kwm", "io.github.menduz.kwm.Windows", method, null, null, "s", handle);
+    if (rc < 0) std.log.debug("tell kwm {s}: {d}", .{ method, rc });
 }
 
 // logind cannot enforce logout/user-switch flags. Reject the entire mask
@@ -202,7 +261,15 @@ fn inhibit(backend: *Backend, m: ?*c.sd_bus_message) !c_int {
         if (c.sd_bus_message_exit_container(m) < 0) return invalid(m);
     }
     if (c.sd_bus_message_exit_container(m) < 0) return invalid(m);
-    const req = try Request.create(backend, handle_slice, std.mem.span(c.sd_bus_message_get_sender(m)), m);
+    // The window of the request for kwm: its parent window, else the
+    // process of the caller, whose unique name is in the request handle.
+    var pid_buffer: [32]u8 = undefined;
+    const window_slice = std.mem.span(window);
+    const kwm_window = if (std.mem.startsWith(u8, window_slice, "wayland:"))
+        window_slice
+    else
+        callerPid(backend, handle_slice, &pid_buffer) orelse "";
+    const req = try Request.create(backend, handle_slice, std.mem.span(c.sd_bus_message_get_sender(m)), kwm_window, m);
     errdefer req.destroy();
     try check(c.sd_bus_add_object(backend.user_bus, &req.object_slot, req.handle, requestCall, req));
     try backend.requests.put(backend.allocator, req.handle, req);
@@ -368,7 +435,7 @@ test "destroying one request releases only its fd and registry entry" {
     defer reader.close(backend.io);
     defer writer.close(backend.io);
     for ([_][]const u8{ "/request/one", "/request/two" }) |handle| {
-        const req = try Request.create(&backend, handle, ":1.20", null);
+        const req = try Request.create(&backend, handle, ":1.20", "", null);
         errdefer req.destroy();
         req.inhibitor = try retainInhibitor(writer.handle);
         try backend.requests.put(backend.allocator, req.handle, req);
@@ -388,7 +455,7 @@ test "pending request without fd can be destroyed and its handle reused" {
     var backend: Backend = .{ .allocator = std.testing.allocator, .io = std.testing.io };
     defer backend.deinitRequests();
     for (0..2) |_| {
-        const req = try Request.create(&backend, "/request/pending", ":1.20", null);
+        const req = try Request.create(&backend, "/request/pending", ":1.20", "", null);
         defer req.destroy();
         try backend.requests.put(backend.allocator, req.handle, req);
         try std.testing.expectEqual(null, req.inhibitor);
@@ -402,10 +469,17 @@ test "request creation and registration clean up on allocation failure" {
         fn run(allocator: Allocator) !void {
             var backend: Backend = .{ .allocator = allocator, .io = std.testing.io };
             defer backend.deinitRequests();
-            const req = try Request.create(&backend, "/request/oom", ":1.20", null);
+            const req = try Request.create(&backend, "/request/oom", ":1.20", "", null);
             errdefer req.destroy();
             try backend.requests.put(allocator, req.handle, req);
         }
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, scenario.run, .{});
+}
+
+test "callerName: the unique name of the caller from the request handle" {
+    var buffer: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(":1.23", callerName("/org/freedesktop/portal/desktop/request/1_23/gtk1", &buffer).?);
+    try std.testing.expect(callerName("/org/freedesktop/portal/desktop/request/", &buffer) == null);
+    try std.testing.expect(callerName("/other/1_23/gtk1", &buffer) == null);
 }

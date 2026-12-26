@@ -17,8 +17,11 @@
 //! - The colors of the program (the hints fgcolor, bgcolor, frcolor and
 //!   hlcolor) go to the host when they are colors (#rgb, #rgba, #rrggbb or
 //!   #rrggbbaa); the tag shows the sandbox, so the colors are free.
-//! - Only some hints go to the host: urgency, category, transient,
-//!   resident, value, image-data and the colors (checked). No other hint, so
+//! - Only some hints go to the host: urgency, category, desktop-entry,
+//!   transient, resident, value, image-data and the colors (checked). kwm
+//!   finds the window of a notification of the sandbox with desktop-entry,
+//!   only among the windows of the sandbox (FEATURES.md AC5 of kwm), and a
+//!   click on the notification shows that window (AC10). No other hint, so
 //!   a sandbox cannot use the stack tag of a notification of the host. An icon is
 //!   only a name of the icon theme, never a path.
 //! - No actions: a click on a notification of a sandbox runs nothing in
@@ -100,6 +103,9 @@ impl Default for Notify {
 pub struct Hints {
     pub urgency: Option<u8>,
     pub category: Option<String>,
+    /// The hint desktop-entry: kwm finds the window of the notification
+    /// with it, among the windows of this sandbox only.
+    pub desktop_entry: Option<String>,
     pub transient: Option<bool>,
     pub resident: Option<bool>,
     pub value: Option<i32>,
@@ -235,6 +241,12 @@ pub fn host_args(name: &str, n: &Notify, replaces: u32) -> Vec<Value> {
         let c = line(c, 64);
         if !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
             hint("category", Value::Str(c));
+        }
+    }
+    if let Some(d) = &h.desktop_entry {
+        let d = line(d, 255);
+        if !d.is_empty() && d.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
+            hint("desktop-entry", Value::Str(d));
         }
     }
     if let Some(b) = h.transient {
@@ -615,6 +627,15 @@ mod tests {
         for (icon, ok) in [("dialog-information", true), ("file:///etc/passwd", false), ("../x", false), (".hidden", false)] {
             let a = host_args("w", &Notify { icon: icon.into(), ..Default::default() }, 0);
             assert_eq!(a[2] == Value::str(icon), ok, "{icon}");
+        }
+    }
+
+    #[test]
+    fn the_desktop_entry_is_a_name() {
+        for (entry, ok) in [("com.mitchellh.ghostty.wspc_1a2b", true), ("brave-browser", true), ("a b", false), ("../x", false), ("x;y", false)] {
+            let n = Notify { hints: Hints { desktop_entry: Some(entry.into()), ..Default::default() }, ..Default::default() };
+            let a = host_args("w", &n, 0);
+            assert_eq!(hint(&a, "desktop-entry") == Some(&Value::str(entry)), ok, "{entry}");
         }
     }
 

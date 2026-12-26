@@ -377,7 +377,7 @@ let
       status = null;
 
       # The widgets of the kwm fork. Refer to src/config/widget.zig in kwm.
-      inherit (cfg.bar) center right end;
+      inherit (cfg.bar) right end;
       widget_colors = {
         warning = rgba colors.warning;
         critical = rgba colors.critical;

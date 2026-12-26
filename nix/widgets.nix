@@ -9,8 +9,8 @@
 # JSON lines with "text", "tooltip" and "class", the format of waybar custom
 # modules. Refer to src/config/widget.zig in kwm.
 #
-# Other modules add widgets with mzde.bar.center, mzde.bar.right and
-# mzde.bar.end. Refer to options.nix.
+# Other modules add widgets with mzde.bar.right and mzde.bar.end. Refer to
+# options.nix.
 let
   cfg = config.mzde;
   zon = import ./zon.nix { inherit lib; };
@@ -514,18 +514,15 @@ let
 in
 {
   config = lib.mkIf cfg.enable {
-    # The widgets of mzde. Other widgets without an order go after the busy
-    # disks in the center, after the disk usage at the right, and between
-    # the clock and the eye at the end.
-    mzde.bar.center = lib.mkOrder 900 [
+    # The widgets of mzde. Other widgets without an order go after the disk
+    # usage at the right, and between the clock and the eye at the end.
+    mzde.bar.right = lib.mkOrder 900 [
       # The disks that are busy 75% of the time or more. Empty when no disk
       # is that busy.
       (cfg.lib.scriptWidget {
         exec = lib.getExe busy-status;
         onClick = btop;
       })
-    ];
-    mzde.bar.right = lib.mkOrder 900 [
       # "CAM" and "MIC", white on a flashing red fill, while a program uses
       # the camera or the microphone.
       # The script writes a line for each change.

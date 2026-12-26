@@ -30,9 +30,18 @@
 //! - A request handle is a key, nothing else: the host never uses it on a
 //!   bus.
 //!
+//! - kwm shows the window of a request busy (its spinner, FEATURES.md AC6
+//!   of kwm): this side calls InhibitStart(key, window) and InhibitEnd(key)
+//!   of io.github.menduz.kwm on the session bus of the host, with the parent
+//!   window of the request ("wayland:" and a handle of xdg-foreign: river
+//!   gives kwm the window of that handle, and a handle of another sandbox is
+//!   only a window of that sandbox). The key is NAME, the client and the
+//!   handle, so two sandboxes never share a key. Without kwm, nothing
+//!   changes.
+//!
 //! The protocol: requests {"call": "inhibit", "seq": N, "handle": H,
-//! "app": A, "flags": F, "reason": R} and {"call": "close", "seq": N,
-//! "handle": H}; replies {"seq": N} or {"seq": N, "error": TEXT}.
+//! "app": A, "window": W, "flags": F, "reason": R} and {"call": "close",
+//! "seq": N, "handle": H}; replies {"seq": N} or {"seq": N, "error": TEXT}.
 
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -43,8 +52,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
+use crate::dbus::{self, Conn, Message, Value};
 use crate::process;
-use crate::util::Result;
+use crate::util::{self, Result};
 use crate::{die, warn};
 
 /// The longest line of the protocol.
@@ -67,6 +77,12 @@ struct Request {
     handle: String,
     #[serde(default)]
     app: String,
+    #[serde(default)]
+    window: String,
+    /// The pid of the caller in the sandbox, for a request without a
+    /// window.
+    #[serde(default)]
+    pid: Option<u32>,
     #[serde(default)]
     flags: u32,
     #[serde(default)]
@@ -134,6 +150,48 @@ pub fn inhibit_args(name: &str, app: &str, flags: u32, reason: &str, exe: &str) 
 struct Inhibitor {
     handle: String,
     child: Child,
+    /// The key of the lock in kwm (`kwm_key`). None: kwm was not told.
+    kwm: Option<String>,
+}
+
+/// The key of a lock in kwm: unique for the sandbox, the client and the
+/// handle.
+pub fn kwm_key(name: &str, client: u64, handle: &str) -> String {
+    format!("sandbox:{name}:{client}:{handle}")
+}
+
+/// The window of a request for kwm: "wayland:" and a handle of letters,
+/// digits and "-_"; else none.
+pub fn kwm_window(window: &str) -> Option<&str> {
+    let handle = window.strip_prefix("wayland:")?;
+    (!handle.is_empty() && handle.len() <= 64 && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))).then_some(window)
+}
+
+/// The pid at the namespace `level` of the NSpid line of /proc/PID/status
+/// (0: the host, 1: the container of the sandbox).
+pub fn nspid_at(status: &str, level: usize) -> Option<u32> {
+    let line = status.lines().find(|l| l.starts_with("NSpid:"))?;
+    line["NSpid:".len()..].split_whitespace().nth(level)?.parse().ok()
+}
+
+/// The pid on the host of the process of the sandbox `name` with the pid
+/// `pid` in the container of the sandbox: a process in the slice of the
+/// sandbox whose pid at the level 1 is `pid`. The sandbox does not choose
+/// the process: only one of its own.
+fn host_pid(name: &str, pid: u32) -> Option<u32> {
+    let slice = format!("/sandbox-{name}.slice/");
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(host) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Ok(cgroup) = std::fs::read_to_string(format!("/proc/{host}/cgroup")) else { continue };
+        if !cgroup.contains(&slice) {
+            continue;
+        }
+        let Ok(status) = std::fs::read_to_string(format!("/proc/{host}/status")) else { continue };
+        if nspid_at(&status, 1) == Some(pid) {
+            return Some(host);
+        }
+    }
+    None
 }
 
 impl Inhibitor {
@@ -159,6 +217,11 @@ struct Host<'a> {
     program: &'a str,
     clients: Vec<Client>,
     next_client: u64,
+    /// The session bus of the host, for kwm. None: not connected yet, or
+    /// it failed (then `bus_failed`).
+    bus: Option<Conn>,
+    bus_failed: bool,
+    bus_address: String,
 }
 
 impl Host<'_> {
@@ -174,12 +237,41 @@ impl Host<'_> {
         }
     }
 
+    /// Send `member` of io.github.menduz.kwm.Windows to kwm, without
+    /// waiting for the reply. The connection stays: kwm ends the locks of a
+    /// connection that goes.
+    fn tell_kwm(&mut self, member: &str, body: Vec<Value>) {
+        if self.bus.is_none() && !self.bus_failed {
+            match Conn::connect(&self.bus_address) {
+                Ok(c) => self.bus = Some(c),
+                Err(e) => {
+                    warn!("the session bus for kwm: {e}");
+                    self.bus_failed = true;
+                }
+            }
+        }
+        let Some(bus) = self.bus.as_mut() else { return };
+        let mut m = Message::call("io.github.menduz.kwm", "/io/github/menduz/kwm", "io.github.menduz.kwm.Windows", member, body);
+        m.flags |= dbus::NO_REPLY_EXPECTED;
+        if bus.send(&m).is_err() {
+            self.bus = None;
+        }
+    }
+
+    /// Release `inhibitor`, and end its lock in kwm.
+    fn release(&mut self, inhibitor: Inhibitor) {
+        if let Some(key) = &inhibitor.kwm {
+            self.tell_kwm("InhibitEnd", vec![Value::str(key)]);
+        }
+        inhibitor.release();
+    }
+
     /// Forget a client and release its inhibitors.
     fn drop_client(&mut self, client: u64) {
         if let Some(i) = self.clients.iter().position(|c| c.id == client) {
             let c = self.clients.remove(i);
             for inhibitor in c.inhibitors {
-                inhibitor.release();
+                self.release(inhibitor);
             }
         }
     }
@@ -191,11 +283,20 @@ impl Host<'_> {
     /// Forget the inhibitors whose systemd-inhibit stopped (logind refused
     /// the lock, or the process died): the lock is gone.
     fn reap(&mut self) {
+        let mut gone = Vec::new();
         for c in &mut self.clients {
             c.inhibitors.retain_mut(|i| match i.child.try_wait() {
                 Ok(None) => true,
-                _ => false,
+                _ => {
+                    if let Some(key) = i.kwm.take() {
+                        gone.push(key);
+                    }
+                    false
+                }
             });
+        }
+        for key in gone {
+            self.tell_kwm("InhibitEnd", vec![Value::str(&key)]);
         }
     }
 
@@ -242,8 +343,16 @@ impl Host<'_> {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| format!("cannot start systemd-inhibit: {e}"))?;
+        let window = match kwm_window(&req.window) {
+            Some(w) => Some(w.to_string()),
+            None => req.pid.and_then(|p| host_pid(self.name, p)).map(|p| format!("pid:{p}")),
+        };
+        let kwm = window.map(|w| (kwm_key(self.name, client, &req.handle), w));
+        if let Some((key, window)) = &kwm {
+            self.tell_kwm("InhibitStart", vec![Value::str(key), Value::str(window)]);
+        }
         if let Some(c) = self.clients.iter_mut().find(|c| c.id == client) {
-            c.inhibitors.push(Inhibitor { handle: req.handle.clone(), child });
+            c.inhibitors.push(Inhibitor { handle: req.handle.clone(), child, kwm: kwm.map(|(k, _)| k) });
         }
         Ok(())
     }
@@ -253,7 +362,8 @@ impl Host<'_> {
     fn close(&mut self, client: u64, handle: &str) {
         let Some(c) = self.clients.iter_mut().find(|c| c.id == client) else { return };
         if let Some(i) = c.inhibitors.iter().position(|i| i.handle == handle) {
-            c.inhibitors.remove(i).release();
+            let inhibitor = c.inhibitors.remove(i);
+            self.release(inhibitor);
         }
     }
 
@@ -286,7 +396,9 @@ impl Host<'_> {
 /// `program` (systemd-inhibit). Returns only with an error.
 pub fn serve(listener: UnixListener, name: &str, program: &str) -> Result<()> {
     listener.local_addr().map_err(|e| format!("not a listening socket: {e}"))?;
-    let mut h = Host { name, program, clients: Vec::new(), next_client: 0 };
+    let runtime = util::env("XDG_RUNTIME_DIR").unwrap_or_default();
+    let bus_address = util::env("DBUS_SESSION_BUS_ADDRESS").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("unix:path={runtime}/bus"));
+    let mut h = Host { name, program, clients: Vec::new(), next_client: 0, bus: None, bus_failed: false, bus_address };
     loop {
         let mut fds = vec![libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
         fds.extend(h.clients.iter().map(|c| libc::pollfd { fd: c.stream.as_raw_fd(), events: libc::POLLIN, revents: 0 }));
@@ -345,6 +457,25 @@ mod end_to_end;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pid_of_a_namespace() {
+        let status = "Name:\tghostty\nPid:\t4120\nNSpid:\t4120\t7\t2\n";
+        assert_eq!(nspid_at(status, 0), Some(4120));
+        assert_eq!(nspid_at(status, 1), Some(7));
+        assert_eq!(nspid_at(status, 3), None);
+        assert_eq!(nspid_at("Name:\tx\n", 1), None);
+    }
+
+    #[test]
+    fn the_window_and_the_key_for_kwm() {
+        assert_eq!(kwm_window("wayland:7a36-4e_b7"), Some("wayland:7a36-4e_b7"));
+        for w in ["", "wayland:", "x11:12", "wayland:a b", "wayland:../x"] {
+            assert_eq!(kwm_window(w), None, "{w}");
+        }
+        assert_ne!(kwm_key("code", 1, "/h"), kwm_key("work", 1, "/h"));
+        assert_ne!(kwm_key("code", 1, "/h"), kwm_key("code", 2, "/h"));
+    }
 
     #[test]
     fn the_flags_of_the_portal() {

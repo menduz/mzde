@@ -129,6 +129,7 @@ pub fn notify_of(body: &[Value]) -> Option<Notify> {
         match k {
             "urgency" => h.urgency = int(v).map(|n| n.clamp(0, 2) as u8),
             "category" => h.category = v.as_str().map(String::from),
+            "desktop-entry" => h.desktop_entry = v.as_str().map(String::from),
             "transient" => h.transient = boolean(v),
             "resident" => h.resident = boolean(v),
             "value" => h.value = int(v).map(|n| n.clamp(0, 100) as i32),

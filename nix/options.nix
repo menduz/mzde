@@ -93,6 +93,13 @@ let
     };
 in
 {
+  # kwm has no center widgets: the title area of the bar runs to the right
+  # widgets, so the rows of the panes of a maximized host window line up
+  # with the panes (HW20 of kwm).
+  imports = [
+    (lib.mkRemovedOptionModule [ "mzde" "bar" "center" ] "kwm has no center widgets; put them in mzde.bar.right.")
+  ];
+
   options.mzde = {
     enable = lib.mkEnableOption "mzde, the river desktop with kwm";
 
@@ -237,7 +244,6 @@ in
     };
 
     bar = {
-      center = widgets "center";
       right = widgets "right part";
       end = widgets "right end, after the tray";
 
