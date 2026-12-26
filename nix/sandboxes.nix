@@ -269,17 +269,23 @@ let
 
         ".config/ghostty/config".text =
           let
-            # The dark theme of the sandbox color: the dark background of the
-            # host with a tint of the color.
-            theme = termColors.ghosttyTheme { inherit (config) color; };
+            # The themes of the sandbox color: the background of the host
+            # with a tint of the color.
+            themes = termColors.ghosttyThemes { inherit (config) color; };
+            # With followColorScheme, the color scheme in the sandbox is the
+            # scheme of the host, and Ghostty follows it as on the host.
+            # Else the theme is always the dark theme: the scheme of the
+            # sandbox does not change, and most of these schemes are light.
+            theme =
+              if config.followColorScheme then
+                "light:${themes.light},dark:${themes.dark}"
+              else
+                "${themes.dark}";
           in
           cfg.ghostty.config
           + ''
 
             # The sandbox ${name}. A key here replaces the same key above.
-            # The theme is always the dark theme. The color scheme in the
-            # sandbox is the scheme of the sandbox, and most of these schemes
-            # are light.
             theme = ${theme}
             # Each run starts its own Ghostty. An instance that runs already
             # must not open the window.
