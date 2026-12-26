@@ -242,6 +242,32 @@ fn notify_helper(e: &Env, name: &str, path: &str) -> Option<(libc::pid_t, String
     }
 }
 
+/// The host side of the inhibitors of the sandbox (inhibit_host.rs): a
+/// listening socket at `path`, on fd 0 of `sandbox __inhibit_host`, with
+/// the systemd-inhibit of the configuration. None without a private bus or
+/// with `inhibit = false`; None with a warning if the helper cannot start.
+fn inhibit_helper(config: &Config, e: &Env, name: &str, path: &str) -> Option<(libc::pid_t, String)> {
+    if e.dbus != Service::Private || !e.inhibit {
+        return None;
+    }
+    let _ = fs::remove_file(path);
+    let started = UnixListener::bind(path).map_err(|err| format!("cannot make the socket {path}: {err}")).and_then(|l| {
+        Command::new(process::self_exe())
+            .args(["__inhibit_host", name, &systemd::systemd_inhibit(config)])
+            .stdin(Stdio::from(OwnedFd::from(l)))
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|err| err.to_string())
+    });
+    match started {
+        Ok(child) => Some((child.id() as libc::pid_t, path.to_string())),
+        Err(err) => {
+            warn!("the inhibitors of {name}: {err}");
+            None
+        }
+    }
+}
+
 /// The host side of the color scheme of the sandbox (color_scheme.rs): the
 /// directory `path`, and `sandbox __color_scheme_host` that writes the color
 /// scheme of the host to it. None without a private bus or with
@@ -329,6 +355,8 @@ pub fn cmd_container(args: &[String]) -> ! {
     let (wl_socket, waypipe) = wayland_socket(&config, e, wayland.as_ref(), &format!("{dir}/waypipe.sock"));
     // The notifications of the sandbox: the helper stops with the container.
     let notify_helper = notify_helper(e, name, &format!("{dir}/notify"));
+    // The inhibitors of the sandbox: the helper stops with the container.
+    let inhibit_helper = inhibit_helper(&config, e, name, &format!("{dir}/inhibit"));
     // The color scheme of the host: the helper stops with the container.
     let color_helper = color_scheme_helper(e, name, &format!("{dir}/color-scheme"));
     let built = plan::build(&Request {
@@ -338,6 +366,7 @@ pub fn cmd_container(args: &[String]) -> ! {
         resolv: format!("{dir}/resolv.conf"),
         wayland: wl_socket,
         notify: notify_helper.as_ref().map(|h| h.1.clone()),
+        inhibit: inhibit_helper.as_ref().map(|h| h.1.clone()),
         color_scheme: color_helper.as_ref().map(|h| h.1.clone()),
         state: state.clone(),
         command: Vec::new(),
@@ -372,7 +401,7 @@ pub fn cmd_container(args: &[String]) -> ! {
         pids.push(child.id() as libc::pid_t);
     }
     let stop = |pids: &[libc::pid_t], dir: &str| {
-        for &p in pids.iter().chain(notify_helper.as_ref().map(|h| &h.0)).chain(color_helper.as_ref().map(|h| &h.0)).chain(waypipe.as_ref()) {
+        for &p in pids.iter().chain(notify_helper.as_ref().map(|h| &h.0)).chain(inhibit_helper.as_ref().map(|h| &h.0)).chain(color_helper.as_ref().map(|h| &h.0)).chain(waypipe.as_ref()) {
             process::kill(p, libc::SIGTERM);
         }
         let _ = fs::remove_dir_all(dir);
@@ -432,6 +461,11 @@ pub fn cmd_container(args: &[String]) -> ! {
             // notification.
             Some((p, status)) if notify_helper.as_ref().is_some_and(|h| h.0 == p) => {
                 warn!("the notifications of {name} stopped (exit code {})", process::code_raw(status));
+            }
+            // The container stays; its programs get an error for each
+            // request of the Inhibit portal.
+            Some((p, status)) if inhibit_helper.as_ref().is_some_and(|h| h.0 == p) => {
+                warn!("the inhibitors of {name} stopped (exit code {})", process::code_raw(status));
             }
             // The container stays; its programs cannot connect to Wayland.
             Some((p, status)) if waypipe == Some(p) => {
@@ -693,6 +727,7 @@ pub fn cmd_run(args: &[String]) -> ! {
             // gVisor, else of the security context.
             wayland: [format!("{cdir}/waypipe.sock"), format!("{cdir}/wayland-0")].into_iter().find(|p| util::is_socket(p)),
             notify: Some(format!("{cdir}/notify")).filter(|p| util::is_socket(p)),
+            inhibit: Some(format!("{cdir}/inhibit")).filter(|p| util::is_socket(p)),
             color_scheme: Some(format!("{cdir}/color-scheme")).filter(|p| std::path::Path::new(p).is_dir()),
             state: format!("{cdir}/backend"),
             command: args.clone(),
@@ -705,9 +740,10 @@ pub fn cmd_run(args: &[String]) -> ! {
             mode: Mode::Run,
             resolv: format!("{tmp}/resolv.conf"),
             wayland: wl_socket,
-            // A run without a container has no notifications and no color
-            // scheme of the host.
+            // A run without a container has no notifications, no
+            // inhibitors and no color scheme of the host.
             notify: None,
+            inhibit: None,
             color_scheme: None,
             state: String::new(),
             command: args.clone(),

@@ -491,6 +491,24 @@ let
           notifications. false: the programs get an error for each
           notification.
         '';
+        inhibit = bool true ''
+          Give the programs of the sandbox the Inhibit portal: a program
+          that runs a task (Ghostty with a progress bar, a browser with a
+          video) asks the portal of its bus that the system does not sleep,
+          and the host holds a lock of logind (`systemd-inhibit`, in the
+          slice of the sandbox) until the program closes the request or
+          the container stops. The eye of the bar and the status line of
+          waylock show the lock, with `NAME: app` as its holder. The flags
+          suspend (4) and idle (8) are the logind operations sleep and
+          idle (the idle action of logind, not the screen lock); logout
+          and user switch are not supported. Needs `dbus = "private"`. The
+          private bus starts `sandbox __inhibit_bridge` for
+          org.freedesktop.impl.portal.desktop.kwm (the backend that the
+          portal configuration of the system names), never kwm-portal of
+          the host in the sandbox (it needs the system bus); the container
+          holds the locks on the host, 16 at most. false: the programs get
+          an error for each request.
+        '';
         followColorScheme = bool false ''
           Give the color scheme of the host (color-scheme of the settings
           portal: dark, light or no preference) to the sandbox, also while
@@ -820,6 +838,7 @@ let
       x11
       dbus
       notifications
+      inhibit
       followColorScheme
       nvidia
       kvm

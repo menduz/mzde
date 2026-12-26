@@ -227,6 +227,30 @@ runs the unit tests.
   and it can send 20 notifications at once, then 5 each second. src/dbus.rs is the
   D-Bus client of both (the wire protocol, no libdbus). A run without a
   container (`SANDBOX_NO_SCOPE`) has no notifications.
+- The Inhibit portal of a sandbox with a private bus goes to logind of
+  the host (`inhibit`, default true): a program that runs a task (Ghostty
+  with a progress bar, a browser with a video) asks the portal that the
+  system does not sleep. xdg-desktop-portal of the sandbox gives the
+  request to the backend of the portal configuration of the system,
+  org.freedesktop.impl.portal.desktop.kwm; the private bus has a service
+  file of that name before the files of the system, so it starts
+  `sandbox __inhibit_bridge` (src/inhibit_bridge.rs) and never kwm-portal
+  of the host in the sandbox (it needs the system bus). The bridge sends
+  each Inhibit and Close on a socket of the container to
+  `sandbox __inhibit_host` (src/inhibit_host.rs), which holds one
+  `systemd-inhibit` of the host for each request, in the slice of the
+  sandbox: logind refuses the automatic sleep (IdleAction) while the lock
+  exists, the screen still locks, and the eye of the bar and the status
+  line of waylock show the lock with `NAME: app` as its holder. The host
+  side does not trust the sandbox: the flags are those of kwm-portal (4
+  is `sleep`, 8 is `idle`, the idle action of logind; logout and user
+  switch are refused), `who` and `why` are one line each, a sandbox holds
+  16 locks at most, and a lock goes when the sandbox closes the request,
+  when the portal frontend of the sandbox goes, when the bridge disconnects
+  or when the container stops. The bridge keeps the rules of the portal:
+  only the owner of org.freedesktop.portal.Desktop calls the backend, and
+  only the connection that made a request closes it. A run without a
+  container has no Inhibit backend.
 - A sandbox with `followColorScheme` (default false) and a private bus gets
   the color scheme of the host, also while it runs (src/color_scheme.rs).
   The container starts `sandbox __color_scheme_host` on the host: it reads
@@ -320,6 +344,7 @@ Each sandbox in `programs.sandboxes.environments.<name>`:
 | `audio`                  | `false`   | PipeWire, PulseAudio, `/dev/snd` |
 | `dbus`                   | `private` | `private`: a session bus for the sandbox; `host`: the session bus of the host (no isolation); `none` |
 | `notifications`          | `true`    | with a private bus: the notifications go to the notification server of the host, with `NAME: ` before the app name; kwm shows the sandbox from the cgroup |
+| `inhibit`                | `true`    | with a private bus: the Inhibit portal of the sandbox holds locks of logind on the host (`systemd-inhibit`, `NAME: app`), so a task in the sandbox blocks the automatic sleep; 16 at most |
 | `followColorScheme`      | `false`   | with a private bus: the color scheme of the host (settings portal) goes to the GSettings of the sandbox, also while it runs; nothing goes back |
 | `libvirt`                | `false`   | the libvirt sockets |
 | `nix`                    | `false`   | the store of the host through the Nix daemon, as an untrusted client (`nix-daemon --force-untrusted --process-ops`), and `~/.cache/nix` of the host, writable (the sandbox can write the eval cache of the host) |
@@ -588,9 +613,10 @@ sandbox).
   test: the network modes, the SOCKS proxy and the privacy filter, the home
   directories, the commands, the label, the scopes, the containers (shared
   runs, refused and stale configurations, concurrent starts, a container
-  that stops), the signals, an external backend, OpenSnitch, the menu, and
-  a window of gVisor through waypipe in headless river and kwm, with both
-  backends.
+  that stops), the signals, an external backend, OpenSnitch, the menu, the
+  notifications, the Inhibit portal (a lock of logind on the host), the
+  color scheme, and a window of gVisor through waypipe in headless river
+  and kwm, with both backends.
 
 ## Limits of this prototype
 
@@ -608,9 +634,9 @@ sandbox).
   new windows. A container of an older version has the socket of the
   compositor: a run refuses to join it.
 - No D-Bus filter to the host: `dbus` gives a private bus or all of the
-  session bus of the host. Only the notifications of a private bus go to
-  the host (`notifications`). `xdg-dbus-proxy` and the portals are the next
-  step.
+  session bus of the host. Only the notifications (`notifications`) and
+  the Inhibit portal (`inhibit`) of a private bus go to the host.
+  `xdg-dbus-proxy` and the other portals are the next step.
 - The mounts of a container do not change while it runs. A new
   configuration needs a new container (`sandbox stop NAME`). A smaller access applies to the running
   programs only after `sandbox stop NAME`.

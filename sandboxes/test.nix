@@ -228,6 +228,63 @@ let
 
         asyncio.run(main())
       '';
+  # The portal frontend of a sandbox, for the Inhibit backend of the bridge:
+  # it owns org.freedesktop.portal.Desktop on the bus, asks the backend for
+  # a lock (flags 4, the app ID test.app), writes "inhibited" (or the error)
+  # to ~/inhibit.state, closes the request when ~/inhibit.close exists, and
+  # writes "closed".
+  fakeFrontend =
+    pkgs.writers.writePython3Bin "fake-frontend"
+      {
+        libraries = [ pkgs.python3Packages.dbus-next ];
+        doCheck = false;
+      }
+      ''
+        import asyncio
+        import os
+        import sys
+
+        from dbus_next import Message, MessageType, Variant
+        from dbus_next.aio import MessageBus
+
+        BACKEND = "org.freedesktop.impl.portal.desktop.kwm"
+        PATH = "/org/freedesktop/portal/desktop"
+        HANDLE = PATH + "/request/1_1/t1"
+        home = os.path.expanduser("~")
+
+
+        def state(text):
+            with open(home + "/inhibit.state", "w") as f:
+                f.write(text + "\n")
+
+
+        async def main():
+            bus = await MessageBus().connect()
+            await bus.request_name("org.freedesktop.portal.Desktop")
+            r = await bus.call(Message(
+                destination=BACKEND, path=PATH,
+                interface="org.freedesktop.impl.portal.Inhibit",
+                member="Inhibit", signature="ossua{sv}",
+                body=[HANDLE, "test.app", "", 4,
+                      {"reason": Variant("s", "a task")}]))
+            if r.message_type == MessageType.ERROR:
+                state("error: " + r.error_name + " " + " ".join(map(str, r.body)))
+                sys.exit(1)
+            state("inhibited")
+            while not os.path.exists(home + "/inhibit.close"):
+                await asyncio.sleep(0.2)
+            r = await bus.call(Message(
+                destination=BACKEND, path=HANDLE,
+                interface="org.freedesktop.impl.portal.Request",
+                member="Close"))
+            if r.message_type == MessageType.ERROR:
+                state("error: " + r.error_name)
+                sys.exit(1)
+            state("closed")
+
+
+        asyncio.run(main())
+      '';
 in
 {
   name = "sandboxes";
@@ -269,6 +326,7 @@ in
       blueWindow
       fakeNotifications
       fakePortal
+      fakeFrontend
       (pkgs.python3.withPackages (ps: [ ps.pillow ]))
       pkgs.grim
       pkgs.dconf
@@ -296,6 +354,19 @@ in
     ];
     # The dconf service of the private buses (followColorScheme).
     programs.dconf.enable = true;
+    # logind gives a lock that blocks sleep to a user without a question
+    # only from an active graphical session; the sessions of the test are
+    # `su`, so polkit must allow alice (the Inhibit portal).
+    security.polkit = {
+      enable = true;
+      extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.login1.inhibit-block-sleep" && subject.user == "alice") {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+    };
     users.users.alice = {
       isNormalUser = true;
       uid = 1000;
@@ -342,6 +413,7 @@ in
         };
         none.disableNetworking = true;
         quiet.notifications = false;
+        noinhibit.inhibit = false;
         hostnet.shareHostNetwork = true;
         disposable.persistentHome = false;
         sharedtmp.sharedTmp = true;
@@ -781,6 +853,26 @@ in
         sc("quiet", "notify-send nope", ok=False)
         client.fail(f"test -e {notif_log}")
         client.succeed("pkill -u alice -f fake-notifications")
+
+    with subtest("inhibit"):
+        # A program of a sandbox asks the Inhibit portal of its bus that the
+        # system does not sleep. The backend of the private bus is the
+        # bridge, and the host holds a lock of logind in the slice of the
+        # sandbox, with the name of the sandbox and the app ID, until the
+        # program closes the request.
+        home = "/home/alice/.local/share/sandboxes/net/home"
+        client.succeed(f"rm -f {home}/inhibit.state {home}/inhibit.close")
+        client.succeed(run + "sandbox run net -- fake-frontend >/tmp/fake-frontend.out 2>&1 &'")
+        client.wait_until_succeeds(f"grep -q inhibited {home}/inhibit.state")
+        locks = client.succeed("systemd-inhibit --list --no-pager")
+        assert "net: test.app" in locks and "a task" in locks, locks
+        assert "sleep" in locks and "block" in locks, locks
+        client.succeed(f"touch {home}/inhibit.close")
+        client.wait_until_succeeds(f"grep -q closed {home}/inhibit.state")
+        client.wait_until_fails("systemd-inhibit --list --no-pager | grep -q 'net: test.app'")
+        # inhibit = false: the backend gives an error, and no lock.
+        sc("noinhibit", "fake-frontend", ok=False)
+        client.fail("systemd-inhibit --list --no-pager | grep -q noinhibit")
 
     with subtest("the notifications of kwm"):
         # kwm is the notification server of the host. A notification of a

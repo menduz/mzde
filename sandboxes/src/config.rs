@@ -105,6 +105,9 @@ pub struct Env {
     /// Forward the notifications of the private bus to the host
     /// (notify_host.rs).
     pub notifications: bool,
+    /// Hold the inhibitors (the Inhibit portal) of the private bus on the
+    /// host (inhibit_host.rs).
+    pub inhibit: bool,
     /// Give the color scheme of the host to the private bus
     /// (color_scheme.rs).
     pub follow_color_scheme: bool,

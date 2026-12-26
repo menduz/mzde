@@ -15,7 +15,7 @@ pub fn env_json() -> Value {
         "persistentHome": true, "homeDirectory": "~/.local/share/sandboxes/s/home",
         "homePatterns": [], "paths": [], "env": {},
         "sshWrite": false, "gpg": false, "docker": false, "fuse": false, "gui": false,
-        "x11": "private", "dbus": "private", "notifications": true, "followColorScheme": false, "nvidia": false, "kvm": false, "audio": false,
+        "x11": "private", "dbus": "private", "notifications": true, "inhibit": true, "followColorScheme": false, "nvidia": false, "kvm": false, "audio": false,
         "libvirt": false, "nix": false, "allowHome": false, "internetAccess": true, "lanAccess": true,
         "allowHosts": [], "disableNetworking": false, "shareHostNetwork": false,
         "mountHomeCache": false, "mountCommonHomeFolders": false, "mountTmp": false, "sharedTmp": false,

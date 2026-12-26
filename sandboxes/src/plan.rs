@@ -88,6 +88,9 @@ pub struct Request<'a> {
     /// The socket of the notifications of the host (notify_host.rs). None:
     /// the notifications of the sandbox give an error.
     pub notify: Option<String>,
+    /// The socket of the inhibitors of the host (inhibit_host.rs). None:
+    /// the Inhibit portal of the sandbox gives an error.
+    pub inhibit: Option<String>,
     /// The directory of the color scheme of the host (color_scheme.rs).
     /// None: the sandbox keeps its color scheme.
     pub color_scheme: Option<String>,
@@ -380,6 +383,16 @@ pub fn build_on(req: &Request, host: &dyn Host) -> Result<Built> {
             b.mnt(MountType::Bind, sock, &dst, "rw");
             if mode != Mode::Join {
                 b.setenv("SANDBOX_INIT_NOTIFY", &dst);
+            }
+        }
+        // The requests of the Inhibit portal of the private bus go to the
+        // host on the socket of the container (inhibit_bridge.rs,
+        // inhibit_host.rs).
+        if let (Service::Private, true, Some(sock)) = (&e.dbus, e.inhibit, &req.inhibit) {
+            let dst = format!("{run}/sandbox-inhibit");
+            b.mnt(MountType::Bind, sock, &dst, "rw");
+            if mode != Mode::Join {
+                b.setenv("SANDBOX_INIT_INHIBIT", &dst);
             }
         }
         // The color scheme of the host, read-only: sandbox-init writes it to

@@ -16,6 +16,11 @@ fn program(config: &Config, name: &str) -> String {
     }
 }
 
+/// systemd-inhibit, for the inhibitors of the sandboxes (inhibit_host.rs).
+pub fn systemd_inhibit(config: &Config) -> String {
+    program(config, "systemd-inhibit")
+}
+
 pub fn systemctl(config: &Config) -> Command {
     let mut c = Command::new(program(config, "systemctl"));
     c.arg("--user");

@@ -19,6 +19,7 @@ fn build_wayland(c: &Config, h: &Fake, mode: Mode, wayland: Option<&str>) -> Res
             resolv: "/T/resolv.conf".into(),
             wayland: wayland.map(String::from),
             notify: Some("/C/notify".into()),
+            inhibit: Some("/C/inhibit".into()),
             color_scheme: Some("/C/color-scheme".into()),
             state: "/S".into(),
             command: vec!["cmd".into(), "arg".into()],
@@ -380,6 +381,25 @@ fn the_notifications_of_a_private_bus() {
         let b = build(&config(patch), &h);
         assert!(!lines(&b).iter().any(|l| l.contains("sandbox-notify")));
         assert_eq!(env(&b, "SANDBOX_INIT_NOTIFY"), None);
+    }
+}
+
+#[test]
+fn the_inhibitors_of_a_private_bus() {
+    let h = Fake::new();
+    let b = build(&config(json!({"x11": "none"})), &h);
+    assert!(has(&b, "bind /C/inhibit /run/user/1000/sandbox-inhibit rw"));
+    assert_eq!(env(&b, "SANDBOX_INIT_INHIBIT"), Some("/run/user/1000/sandbox-inhibit"));
+    // A run in the container has the mount of the container, and sandbox-init
+    // does not start the bus again.
+    let b = build_mode(&config(json!({"x11": "none"})), &h, Mode::Join).unwrap();
+    assert!(has(&b, "bind /C/inhibit /run/user/1000/sandbox-inhibit rw"));
+    assert_eq!(env(&b, "SANDBOX_INIT_INHIBIT"), None);
+    // inhibit = false, or no private bus: no socket.
+    for patch in [json!({"x11": "none", "inhibit": false}), json!({"x11": "none", "dbus": "none"}), json!({"x11": "none", "dbus": "host"})] {
+        let b = build(&config(patch), &h);
+        assert!(!lines(&b).iter().any(|l| l.contains("sandbox-inhibit")));
+        assert_eq!(env(&b, "SANDBOX_INIT_INHIBIT"), None);
     }
 }
 
@@ -781,6 +801,7 @@ fn unknown_backend_and_sandbox() {
             resolv: String::new(),
             wayland: None,
             notify: None,
+            inhibit: None,
             color_scheme: None,
             state: String::new(),
             command: vec![],

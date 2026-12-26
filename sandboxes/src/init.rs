@@ -5,6 +5,8 @@
 //!   SANDBOX_INIT_DBUS=1          a private session bus
 //!   SANDBOX_INIT_NOTIFY=PATH     the socket of the notifications of the
 //!                                host (notify_bridge.rs)
+//!   SANDBOX_INIT_INHIBIT=PATH    the socket of the inhibitors of the host
+//!                                (inhibit_bridge.rs)
 //!   SANDBOX_INIT_COLOR_SCHEME=F  the file of the color scheme of the host:
 //!                                write it to the GSettings of the private
 //!                                bus (color_scheme.rs)
@@ -71,13 +73,16 @@ fn free_display(start: u32, taken: &dyn Fn(u32) -> bool) -> u32 {
     n
 }
 
-/// The configuration of the private bus and its service file of
-/// org.freedesktop.Notifications. The service directory of the sandbox is
-/// before the directories of the system (the first file of a name wins), so
-/// the bus starts the bridge (notify_bridge.rs) and never the notification
-/// server of the host in the sandbox. `socket` is the socket of the
-/// notifications of the host, or "": then the bridge stops with an error.
-fn bus_files(services: &str, exe: &str, socket: &str, session_conf: &str) -> (String, String) {
+/// The configuration of the private bus and its service files of
+/// org.freedesktop.Notifications and of the Inhibit portal backend
+/// org.freedesktop.impl.portal.desktop.kwm. The service directory of the
+/// sandbox is before the directories of the system (the first file of a
+/// name wins), so the bus starts the bridges (notify_bridge.rs,
+/// inhibit_bridge.rs) and never the notification server of the host or
+/// kwm-portal in the sandbox. `socket` and `inhibit` are the sockets of the
+/// notifications and of the inhibitors of the host, or "": then the bridge
+/// stops with an error.
+fn bus_files(services: &str, exe: &str, socket: &str, inhibit: &str, session_conf: &str) -> (String, String, String) {
     let xml = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let config = format!(
         "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN\"\n \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <servicedir>{}</servicedir>\n  <include>{}</include>\n</busconfig>\n",
@@ -85,17 +90,19 @@ fn bus_files(services: &str, exe: &str, socket: &str, session_conf: &str) -> (St
         xml(session_conf)
     );
     let service = format!("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec={exe} __notify_bridge {socket}\n");
-    (config, service.replace(" \n", "\n"))
+    let backend = format!("[D-BUS Service]\nName={}\nExec={exe} __inhibit_bridge {inhibit}\n", crate::inhibit_bridge::BACKEND);
+    (config, service.replace(" \n", "\n"), backend.replace(" \n", "\n"))
 }
 
 /// Write the files of `bus_files` in `dir`, and return the configuration
 /// file. On an error, the configuration of the system.
-fn write_bus_files(dir: &str, socket: &str) -> String {
+fn write_bus_files(dir: &str, socket: &str, inhibit: &str) -> String {
     let services = format!("{dir}/services");
-    let (config, service) = bus_files(&services, &process::self_exe(), socket, tools::dbus_session_conf());
+    let (config, service, backend) = bus_files(&services, &process::self_exe(), socket, inhibit, tools::dbus_session_conf());
     let path = format!("{dir}/session.conf");
     let written = fs::create_dir_all(&services)
         .and_then(|_| fs::write(format!("{services}/org.freedesktop.Notifications.service"), service))
+        .and_then(|_| fs::write(format!("{services}/{}.service", crate::inhibit_bridge::BACKEND), backend))
         .and_then(|_| fs::write(&path, config));
     match written {
         Ok(()) => path,
@@ -150,7 +157,11 @@ pub fn main(args: &[String]) -> ! {
     if on("SANDBOX_INIT_DBUS") {
         let addr = format!("unix:path={runtime}/bus");
         let log = fs::File::create(format!("{runtime}/dbus-daemon.log")).ok();
-        let config = write_bus_files(&format!("{runtime}/sandbox-dbus"), &util::env("SANDBOX_INIT_NOTIFY").unwrap_or_default());
+        let config = write_bus_files(
+            &format!("{runtime}/sandbox-dbus"),
+            &util::env("SANDBOX_INIT_NOTIFY").unwrap_or_default(),
+            &util::env("SANDBOX_INIT_INHIBIT").unwrap_or_default(),
+        );
         // --fork returns when the bus is ready.
         let st = Command::new(tools::dbus_daemon())
             .args([
@@ -242,7 +253,7 @@ pub fn main(args: &[String]) -> ! {
         }
     }
 
-    for v in ["SANDBOX_INIT_DBUS", "SANDBOX_INIT_NOTIFY", "SANDBOX_INIT_COLOR_SCHEME", "SANDBOX_INIT_WAYPIPE", "SANDBOX_INIT_X11", "SANDBOX_INIT_X11_DISPLAY"] {
+    for v in ["SANDBOX_INIT_DBUS", "SANDBOX_INIT_NOTIFY", "SANDBOX_INIT_INHIBIT", "SANDBOX_INIT_COLOR_SCHEME", "SANDBOX_INIT_WAYPIPE", "SANDBOX_INIT_X11", "SANDBOX_INIT_X11_DISPLAY"] {
         // SAFETY: this process has one thread.
         unsafe { std::env::remove_var(v) };
     }
@@ -286,12 +297,14 @@ mod tests {
     }
 
     #[test]
-    fn the_service_file_of_the_notifications() {
-        let (config, service) = bus_files("/run/user/1/sandbox-dbus/services", "/s/bin/sandbox", "/run/user/1/sandbox-notify", "/d/session.conf");
+    fn the_service_files_of_the_bridges() {
+        let (config, service, backend) = bus_files("/run/user/1/sandbox-dbus/services", "/s/bin/sandbox", "/run/user/1/sandbox-notify", "/run/user/1/sandbox-inhibit", "/d/session.conf");
         assert!(config.contains("<servicedir>/run/user/1/sandbox-dbus/services</servicedir>\n  <include>/d/session.conf</include>"));
         assert_eq!(service, "[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=/s/bin/sandbox __notify_bridge /run/user/1/sandbox-notify\n");
-        let (_, service) = bus_files("/x", "/s/bin/sandbox", "", "/d");
+        assert_eq!(backend, "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.kwm\nExec=/s/bin/sandbox __inhibit_bridge /run/user/1/sandbox-inhibit\n");
+        let (_, service, backend) = bus_files("/x", "/s/bin/sandbox", "", "", "/d");
         assert!(service.ends_with("Exec=/s/bin/sandbox __notify_bridge\n"));
+        assert!(backend.ends_with("Exec=/s/bin/sandbox __inhibit_bridge\n"));
     }
 
     /// With a real dbus-daemon: the bus starts the program of the sandbox
@@ -317,7 +330,7 @@ mod tests {
         fs::write(format!("{system}/org.example.Notifications.service"), format!("[D-BUS Service]\nName=org.freedesktop.Notifications\nExec={server}\n")).unwrap();
         let services = format!("{d}/sandbox-dbus/services");
         fs::create_dir_all(&services).unwrap();
-        let (config, service) = bus_files(&services, &fake("bridge"), "", tools::dbus_session_conf());
+        let (config, service, _) = bus_files(&services, &fake("bridge"), "", "", tools::dbus_session_conf());
         fs::write(format!("{services}/org.freedesktop.Notifications.service"), service).unwrap();
         fs::write(format!("{d}/session.conf"), config).unwrap();
 
