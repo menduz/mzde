@@ -9,6 +9,7 @@ mzdeInputs:
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -25,6 +26,12 @@ let
     # theme, 8 points, gives 10.67 pixels, and the text is then not sharp.
     baseFontSize = lib.mkDefault 9;
     fontRendering.dpi = lib.mkDefault 96;
+    # The icons of Olo above SE98. Refer to pkgs/olo-icons.
+    iconTheme.package = lib.mkDefault (
+      pkgs.callPackage ../pkgs/olo-icons {
+        se98 = pkgs.callPackage "${winClassicTheme}/win98se.nix" { };
+      }
+    );
   };
 in
 {
