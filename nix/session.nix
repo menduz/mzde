@@ -150,6 +150,12 @@ in
             mz-set-volume
           ];
 
+          # The media keys run "playerctl" without a player name. Without
+          # playerctld, playerctl sorts the players by name and uses the
+          # first: a paused tab of Brave or Firefox comes before Strawberry.
+          # playerctld keeps the players in the order of their last activity.
+          services.playerctld.enable = true;
+
           # make sure xdg starts after river-session.target
           systemd.user.targets.river-session = {
             Unit = {
