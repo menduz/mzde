@@ -95,6 +95,8 @@ let
       xdg = ".config/hermes/";
     };
     opencode.paths = [ ".config/opencode/" ];
+    # The GitHub CLI: hosts.yml has the token if gh cannot use a keyring.
+    gh.paths = [ ".config/gh/" ];
     # The data directory has the extensions, the database and the socket
     # of the running Zed.
     zed.paths = [
@@ -422,6 +424,7 @@ let
         gemini = access "Mount the configuration of Gemini CLI (~/.gemini).";
         hermes = access "Mount the configuration of Hermes (~/.hermes).";
         opencode = access "Mount the configuration of OpenCode (~/.config/opencode).";
+        gh = access "Mount the configuration and the credentials of the GitHub CLI (~/.config/gh).";
         zed = access "Mount the configuration and the data of Zed (~/.config/zed, ~/.local/share/zed).";
         direnv = access ''
           Mount the configuration of direnv and its list of allowed .envrc
@@ -847,6 +850,7 @@ let
       gemini
       hermes
       opencode
+      gh
       zed
       direnv
       ;

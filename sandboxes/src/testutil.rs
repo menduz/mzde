@@ -21,7 +21,7 @@ pub fn env_json() -> Value {
         "mountHomeCache": false, "mountCommonHomeFolders": false, "mountTmp": false, "sharedTmp": false,
         "cleanTmp": true, "privacyFilter": false, "yolo": false, "backendArgs": {},
         "ssh": "none", "git": "none", "claude": "none", "codex": "none", "gemini": "none",
-        "hermes": "none", "opencode": "none", "zed": "none", "direnv": "none",
+        "hermes": "none", "opencode": "none", "gh": "none", "zed": "none", "direnv": "none",
         "configMounts": [], "socksProxy": null, "allowHostLoopback": false,
         "passEnv": ["HOME", "PATH", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "LANG"],
         "opensnitch": {"enable": false, "directory": "~/.local/share/sandboxes/s/opensnitch", "rules": null},

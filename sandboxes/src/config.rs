@@ -134,6 +134,7 @@ pub struct Env {
     pub gemini: Access,
     pub hermes: Access,
     pub opencode: Access,
+    pub gh: Access,
     pub zed: Access,
     pub direnv: Access,
     pub config_mounts: Vec<ConfigMount>,

@@ -306,6 +306,7 @@ Each sandbox in `programs.sandboxes.environments.<name>`:
 | `gemini`                 | `false`   | `~/.gemini` |
 | `hermes`                 | `false`   | `~/.hermes` |
 | `opencode`               | `false`   | `~/.config/opencode` |
+| `gh`                     | `false`   | `~/.config/gh` (the GitHub CLI and its token) |
 | `zed`                    | `false`   | `~/.config/zed`, `~/.local/share/zed` |
 | `direnv`                 | `false`   | `~/.config/direnv`, `~/.local/share/direnv` (the allowed `.envrc` files) |
 | `xdgRemap`               | `false`   | `$XDG_CONFIG_HOME/<program>` at `~/.<program>` (claude, codex, gemini, hermes), if it is on the host |
@@ -342,7 +343,7 @@ Each sandbox in `programs.sandboxes.environments.<name>`:
 | `opensnitch.directory`   | `<stateDir>/<name>/opensnitch` | the configuration and the rules of the daemon |
 
 The options `ssh`, `git`, `claude`, `codex`, `gemini`, `hermes`, `opencode`,
-`zed` and `direnv` are accesses to the configuration of a program on the host:
+`gh`, `zed` and `direnv` are accesses to the configuration of a program on the host:
 
 | Value             | Function |
 | ----------------- | -------- |

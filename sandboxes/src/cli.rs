@@ -172,7 +172,7 @@ pub fn cmd_list(args: &[String]) {
 /// The network and the capabilities of a sandbox, for `sandbox list`.
 fn summary(e: &Value) -> (&'static str, String) {
     const CAPS: &[&str] = &[
-        "gui", "x11", "audio", "ssh", "gpg", "git", "claude", "codex", "gemini", "hermes", "opencode", "zed", "direnv", "docker", "dbus",
+        "gui", "x11", "audio", "ssh", "gpg", "git", "claude", "codex", "gemini", "hermes", "opencode", "gh", "zed", "direnv", "docker", "dbus",
         "nix", "fuse", "kvm", "nvidia", "libvirt", "allowHome", "privacyFilter", "yolo",
     ];
     let b = |k: &str| e[k].as_bool().unwrap_or(false);
