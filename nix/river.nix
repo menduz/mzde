@@ -239,7 +239,7 @@ let
     startup_cmds = [ [ "${startup}" ] ];
 
     sloppy_focus = true;
-    # One tiled window, or the monocle layout, fills the screen without gaps.
+    # One tiled window fills the screen without gaps.
     smart_gaps = true;
     cursor_warp = zon.enum "none";
     auto_swallow = false;
@@ -334,9 +334,6 @@ let
         tags = map toString (lib.range 1 9);
         # Tags without windows are dim.
         empty_fg = rgba colors.bar.emptyTag;
-        # The mark of the selected tag shows the layout, and the pointer that
-        # enters it shows the menu of the layouts.
-        layout = true;
         # kwm puts the clicked tag in place of 0.
         click = {
           left.set_output_tag.tag.tag = 0;
@@ -363,19 +360,15 @@ let
         click.left.switch_mode.mode = "default";
       };
 
-      # No layout area. The mark of the selected tag shows the layout (two
-      # columns: tile, three columns: centered master, two windows: float, a
-      # window with a title bar: monocle). The pointer that enters the
-      # selected tag, or a click on it, shows the menu of the layouts; a
-      # click on a line of the menu selects the layout. Refer to tags.layout
-      # and cycle_layouts.
+      # No layout area: a selected tag has a square mark, and switch_layout
+      # selects the layout (tile, grid, deck, scroller).
       layout = null;
 
       title = {
         # The title has the colors of the title bar of the focused window
         # (win-classic), with the gradient, without a border. kwm shows the
         # title only while the focused window has no title bar (maximized,
-        # fullscreen, alone, monocle, or with its own title bar).
+        # fullscreen, alone, or with its own title bar).
         caption = true;
         click.left.zoom.swap = false;
       };
@@ -406,25 +399,8 @@ let
         # pointer on the tray shows the other items. Refer to
         # src/kwm/tray_collapse.zig in kwm/.
         collapse = true;
-        # The menus of the items in rofi, at the top right corner of the
-        # screen below the bar. kwm replaces {title} and {y} (the bottom of
-        # the bar). These menus are not modal.
-        menu_command = [
-          (lib.getExe cfg.rofi.package)
-          "--no-modal"
-          "-dmenu"
-          "-i"
-          "-no-custom"
-          "-format"
-          "i"
-          "-p"
-          "{title}"
-          "-show-icons"
-          "-icon-theme"
-          "SE98-Papirus-Symbolic"
-          "-theme-str"
-          "window { location: north east; anchor: north east; x-offset: 0px; y-offset: {y}px; width: 360px; }"
-        ];
+        # The menus of the items are GTK windows of kwm on the overlay layer,
+        # at the item, in the GTK theme of the session (TR8 of kwm).
       };
 
       # The default gives other colors to the mode label. Our colors stay.
@@ -463,14 +439,6 @@ let
     sandbox.label = true;
 
     default_layout = zon.enum "tile";
-    # The layouts of the menu, in this order. grid, deck and scroller stay:
-    # only switch_layout selects them.
-    cycle_layouts = map zon.enum [
-      "tile"
-      "centered_master"
-      "float"
-      "monocle"
-    ];
     layout.tile = {
       nmaster = 1;
       mfact = 0.6;
