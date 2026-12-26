@@ -214,9 +214,13 @@ let
 
   floatRule =
     rule:
-    lib.optionalAttrs (rule.appId != null) { app_id.str = rule.appId; }
-    // lib.optionalAttrs (rule.title != null) { title.str = rule.title; }
+    let
+      pattern = str: { inherit str; } // lib.optionalAttrs rule.regex { regex = true; };
+    in
+    lib.optionalAttrs (rule.appId != null) { app_id = pattern rule.appId; }
+    // lib.optionalAttrs (rule.title != null) { title = pattern rule.title; }
     // lib.optionalAttrs (rule.decoration != null) { decoration = zon.enum rule.decoration; }
+    // lib.optionalAttrs rule.sticky { sticky = true; }
     // {
       floating = true;
     };
@@ -623,6 +627,29 @@ in
     environment.systemPackages = [ river ];
     # The display manager starts the "river" session from river.desktop.
     services.displayManager.sessionPackages = [ river ];
+
+    # The prompts that wait for the user float and show on all tags: a change
+    # of the tag does not hide them. These rules are before the other rules,
+    # thus a float rule of opensnitch_ui does not hide them.
+    mzde.floatRules = lib.mkBefore [
+      # The prompt of OpenSnitch for a new connection. Its title is
+      # "OpenSnitch v<version>", or "<node> - OpenSnitch v<version>" (the node
+      # of a sandbox is "unix:/<name>"). The other windows of opensnitch_ui
+      # (the statistics, the rules) have other titles.
+      {
+        appId = "^opensnitch_ui$";
+        title = "OpenSnitch v[0-9]";
+        regex = true;
+        sticky = true;
+      }
+      # The passphrase prompt of pinentry-gnome3 and of the GNOME keyring. Its
+      # fixed size comes only after the first layout: without the rule, it
+      # shows tiled for an instant.
+      {
+        appId = "gcr-prompter";
+        sticky = true;
+      }
+    ];
     # river reads XKB_DEFAULT_* when it starts. Refer to keymap above.
     environment.sessionVariables = {
       XKB_DEFAULT_LAYOUT = keymap.layout;

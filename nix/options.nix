@@ -43,6 +43,23 @@ let
         default = null;
         description = "The title of the window. null matches all titles.";
       };
+      regex = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          appId and title are regular expressions. A regular expression
+          matches a part of the value: use ^ and $ to match the full value.
+        '';
+      };
+      sticky = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          The window shows on all tags of its output (pinned). A change of
+          the tag does not hide it. Super+Ctrl+S changes this state of a
+          window.
+        '';
+      };
       decoration = lib.mkOption {
         type = lib.types.nullOr (
           lib.types.enum [
@@ -146,7 +163,12 @@ in
     floatRules = lib.mkOption {
       type = lib.types.listOf windowRule;
       default = [ ];
-      description = "The windows that float. A rule matches the full app-id and the full title.";
+      description = ''
+        The windows that float. A rule without regex matches the full app-id
+        and the full title. kwm uses the first rule that matches a window.
+        mzde adds rules before the other rules (lib.mkBefore): the prompts of
+        OpenSnitch and of pinentry-gnome3 (gcr-prompter) float on all tags.
+      '';
     };
 
     startupCommands = lib.mkOption {

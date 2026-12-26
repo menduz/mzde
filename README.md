@@ -147,7 +147,7 @@ For use without the desktop, import `mzde.nixosModules.sandboxes`.
 
 Refer to [nix/options.nix](nix/options.nix) for the desktop options.
 
-- `mzde.bindings`, `mzde.floatRules`, `mzde.startupCommands`: key bindings, floating windows, and startup commands.
+- `mzde.bindings`, `mzde.floatRules`, `mzde.startupCommands`: key bindings, floating windows, and startup commands. A float rule with `sticky = true` shows the window on all tags; mzde adds such rules for the prompts of OpenSnitch and pinentry-gnome3.
 - `mzde.terminal`, `mzde.keymap`, `mzde.keyRepeat`, `mzde.naturalScroll`: terminal and input settings.
 - `mzde.bar.center`, `mzde.bar.right`, `mzde.bar.end`: bar widgets.
 - `mzde.colors`, `mzde.kwm.settings`: colors and window manager settings.
