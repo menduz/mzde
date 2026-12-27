@@ -121,6 +121,26 @@ let
       modify_nmaster.change = zon.enum "decrease";
     };
 
+    # The panes of the host window first, then the next or the previous
+    # window (HW25 of kwm).
+    "Alt Tab" = wm "Focus the next pane or window" {
+      focus_iter = forward // {
+        panes = true;
+      };
+    };
+    "Alt+Shift Tab" = wm "Focus the previous pane or window" {
+      focus_iter = reverse // {
+        panes = true;
+      };
+    };
+    # The tabs of the focused pane of a host window (HW6 of kwm).
+    "Super bracketright" = wm "Next tab" {
+      tab_focus = forward;
+    };
+    "Super bracketleft" = wm "Previous tab" {
+      tab_focus = reverse;
+    };
+
     "Super Up" = wm "Focus the next window" {
       focus_iter = forward;
     };
@@ -159,6 +179,14 @@ let
     };
     "Super+Shift Comma" = wm "Move the window to the previous output" {
       send_to_output = reverse;
+    };
+
+    # The next and the previous workspace with a window (TG4 of kwm).
+    "Super Tab" = wm "Next workspace with a window" {
+      set_output_tag.tag.occupied = zon.enum "forward";
+    };
+    "Super+Shift Tab" = wm "Previous workspace with a window" {
+      set_output_tag.tag.occupied = zon.enum "reverse";
     };
 
     # The bindings of a digit have one description for all digits. The
