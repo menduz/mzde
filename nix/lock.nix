@@ -51,6 +51,9 @@ let
   # the desktop color after a key press, red after a wrong password. It shows
   # no image. The prompt is in the center, in Terminus (the default -font).
   # Below it, a blinking line tells the programs that block sleep.
+  # Behind it, the digital rain of tmatrix (-matrix) in the glyphs of the
+  # film (Noto Sans Mono CJK JP): the CPU load sets the number of drops, as
+  # the CPU bar of the kwm gauge measures it.
   # -fork-on-lock returns after the lock, as swaylock -f did: a child of
   # waylock holds the lock until the user unlocks.
   #
@@ -61,6 +64,7 @@ let
   waylock-wrapper = pkgs.writeShellScriptBin "waylock-wrapper" (
     ''
       ${waylock}/bin/waylock -fork-on-lock \
+        -matrix \
         -init-color 0x000000 \
         -input-color ${hex colors.desktop} \
         -fail-color ${hex colors.lockFail} \
@@ -108,6 +112,10 @@ in
         waylock
       ];
     };
+
+    # The font of the rain of waylock -matrix: the half-width katakana of the
+    # film in a monospace font.
+    fonts.packages = [ pkgs.noto-fonts-cjk-sans ];
 
     mzde.bindings."Super+Control Q" = {
       command = "${pkgs.systemd}/bin/loginctl lock-session";
